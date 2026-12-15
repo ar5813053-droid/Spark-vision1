@@ -19,37 +19,48 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Set Android SDK root
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
-          yes | sdkmanager --licenses || true
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          ls /usr/local/lib/android/sdk || true
 
-      - name: Grant execute permission for gradlew
-        working-directory: android
-        run: chmod +x gradlew || true
+      - name: Accept licenses and install packages
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          # Find sdkmanager
+          SM=$(find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          echo "sdkmanager=$SM"
+          yes 2>/dev/null | "$SM" --sdk_root="$SDK" --licenses >/tmp/licenses.log 2>&1 || true
+          tail -5 /tmp/licenses.log || true
+          "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" "platform-tools" || \
+            "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Create local.properties
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "sdk.dir=$SDK" > android/local.properties
+          cat android/local.properties
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.2"
 
       - name: Build debug APK
         working-directory: android
-        run: |
-          if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          else
-            gradle wrapper --gradle-version 8.2
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          fi
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Locate APK
-        id: find_apk
+      - name: Package artifact
         run: |
           APK=$(find android -path "*/outputs/apk/debug/*.apk" | head -n 1)
-          echo "apk_path=$APK" >> $GITHUB_OUTPUT
-          ls -la "$APK"
+          echo "Found: $APK"
+          test -n "$APK"
           cp "$APK" Spark-Vision-debug.apk
-          ls -la Spark-Vision-debug.apk
+          ls -lh Spark-Vision-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
