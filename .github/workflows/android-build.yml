@@ -1,0 +1,60 @@
+name: Build Spark Vision Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          yes | sdkmanager --licenses || true
+
+      - name: Grant execute permission for gradlew
+        working-directory: android
+        run: chmod +x gradlew || true
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            gradle wrapper --gradle-version 8.2
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Locate APK
+        id: find_apk
+        run: |
+          APK=$(find android -path "*/outputs/apk/debug/*.apk" | head -n 1)
+          echo "apk_path=$APK" >> $GITHUB_OUTPUT
+          ls -la "$APK"
+          cp "$APK" Spark-Vision-debug.apk
+          ls -la Spark-Vision-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spark-Vision-debug.apk
+          path: Spark-Vision-debug.apk
+          if-no-files-found: error
+          retention-days: 30

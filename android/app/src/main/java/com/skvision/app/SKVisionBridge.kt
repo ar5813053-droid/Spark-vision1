@@ -1,0 +1,96 @@
+package com.skvision.app
+
+import android.webkit.JavascriptInterface
+
+/**
+ * JS ↔ Android bridge exposed as window.SKVisionNative.
+ * Panel browser uses VirtualDisplay texture frames + input injection.
+ */
+class SKVisionBridge(private val host: MainActivity) {
+
+    @JavascriptInterface
+    fun isNative(): Boolean = true
+
+    @JavascriptInterface
+    fun engineName(): String = "Android WebView VirtualDisplay panel engine"
+
+    @JavascriptInterface
+    fun supportsPanelTexture(): Boolean = true
+
+    @JavascriptInterface
+    fun openBrowser(url: String?) {
+        host.runOnUiThread { host.openPanelBrowser(url ?: "https://www.google.com/") }
+    }
+
+    @JavascriptInterface
+    fun browserNavigate(url: String?) {
+        host.runOnUiThread { host.panelNavigate(url ?: "https://www.google.com/") }
+    }
+
+    @JavascriptInterface
+    fun browserBack() {
+        host.runOnUiThread { host.panelBack() }
+    }
+
+    @JavascriptInterface
+    fun browserForward() {
+        host.runOnUiThread { host.panelForward() }
+    }
+
+    @JavascriptInterface
+    fun browserReload() {
+        host.runOnUiThread { host.panelReload() }
+    }
+
+    @JavascriptInterface
+    fun browserHome() {
+        host.runOnUiThread { host.panelNavigate("https://www.google.com/") }
+    }
+
+    @JavascriptInterface
+    fun browserClose() {
+        host.runOnUiThread { host.closePanelBrowser() }
+    }
+
+    @JavascriptInterface
+    fun browserNewTab(url: String?) {
+        host.runOnUiThread { host.panelNavigate(url ?: "https://www.google.com/") }
+    }
+
+    @JavascriptInterface
+    fun openExternalChrome(url: String?) {
+        host.runOnUiThread { host.openInChrome(url) }
+    }
+
+    @JavascriptInterface
+    fun currentUrl(): String = host.panelCurrentUrl()
+
+    @JavascriptInterface
+    fun panelWidth(): Int = BrowserPanelEngine.WIDTH
+
+    @JavascriptInterface
+    fun panelHeight(): Int = BrowserPanelEngine.HEIGHT
+
+    @JavascriptInterface
+    fun pointer(action: String?, nx: Float, ny: Float) {
+        host.panelPointer(action ?: "up", nx, ny)
+    }
+
+    @JavascriptInterface
+    fun scroll(dx: Float, dy: Float) {
+        host.panelScroll(dx, dy)
+    }
+
+    @JavascriptInterface
+    fun typeText(text: String?) {
+        if (text != null) host.panelTypeText(text)
+    }
+
+    @JavascriptInterface
+    fun latestFrame(): String = host.latestPanelFrameB64()
+
+    @JavascriptInterface
+    fun openFullscreenBrowser(url: String?) {
+        host.runOnUiThread { host.showNativeBrowser(url ?: "https://www.google.com/") }
+    }
+}

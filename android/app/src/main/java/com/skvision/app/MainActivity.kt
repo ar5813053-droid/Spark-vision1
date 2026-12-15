@@ -1,0 +1,542 @@
+package com.skvision.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+/**
+ * Hosts the existing SK Vision web VR frontend and a separate Chromium WebView
+ * used as the real browser engine (Google, YouTube, social sites).
+ *
+ * Architecture note: a pure HTML page cannot embed Android WebView inside a CSS3D
+ * panel. This activity keeps the original Three.js experience in [vrWebView] and
+ * presents the native browser as a controlled layer when JS calls SKVisionNative.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var vrWebView: WebView
+    private lateinit var browserLayer: LinearLayout
+    private lateinit var browserContainer: FrameLayout
+    private lateinit var urlBar: EditText
+    private lateinit var loadProgress: ProgressBar
+
+    private val tabs = mutableListOf<WebView>()
+    private var activeTab = -1
+    private var pendingWebPermission: PermissionRequest? = null
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+
+    /** Phase 4: live WebView frames into the VR floating panel */
+    private var panelEngine: BrowserPanelEngine? = null
+    @Volatile private var lastPanelFrameB64: String = ""
+
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result.values.any { it }
+        pendingWebPermission?.let { req ->
+            if (granted) req.grant(req.resources) else req.deny()
+            pendingWebPermission = null
+        }
+        pendingGeoCallback?.let { cb ->
+            cb.invoke(pendingGeoOrigin, granted, false)
+            pendingGeoCallback = null
+            pendingGeoOrigin = null
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        hideSystemUi()
+
+        vrWebView = findViewById(R.id.vrWebView)
+        browserLayer = findViewById(R.id.browserLayer)
+        browserContainer = findViewById(R.id.browserContainer)
+        urlBar = findViewById(R.id.urlBar)
+        loadProgress = findViewById(R.id.loadProgress)
+
+        setupVrWebView()
+        setupChromeBar()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    browserLayer.visibility == View.VISIBLE -> {
+                        val w = currentWebView()
+                        if (w != null && w.canGoBack()) w.goBack()
+                        else hideNativeBrowser()
+                    }
+                    vrWebView.canGoBack() -> vrWebView.goBack()
+                    else -> finish()
+                }
+            }
+        })
+    }
+
+    private fun hideSystemUi() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).let {
+            it.hide(WindowInsetsCompat.Type.systemBars())
+            it.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupVrWebView() {
+        CookieManager.getInstance().setAcceptCookie(true)
+        val s = vrWebView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.mediaPlaybackRequiresUserGesture = false
+        s.allowFileAccess = false
+        s.allowContentAccess = true
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.userAgentString = s.userAgentString // system Chromium UA
+        vrWebView.setBackgroundColor(Color.BLACK)
+        vrWebView.addJavascriptInterface(SKVisionBridge(this), "SKVisionNative")
+        vrWebView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                // Camera/mic for the VR experience (MediaDevices)
+                request ?: return
+                runOnUiThread {
+                    pendingWebPermission = request
+                    requestAndroidPermissions(request.resources)
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                pendingGeoOrigin = origin
+                pendingGeoCallback = callback
+                requestAndroidPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+            }
+        }
+        vrWebView.webViewClient = SecureWebViewClient({ _, _ -> }, { })
+        // Bundled Phase-2/3 frontend
+        vrWebView.loadUrl("file:///android_asset/www/index.html")
+    }
+
+    private fun setupChromeBar() {
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { browserBack() }
+        findViewById<ImageButton>(R.id.btnFwd).setOnClickListener { browserForward() }
+        findViewById<ImageButton>(R.id.btnReload).setOnClickListener { browserReload() }
+        findViewById<ImageButton>(R.id.btnHome).setOnClickListener {
+            browserNavigate("https://www.google.com/")
+        }
+        findViewById<ImageButton>(R.id.btnCloseBrowser).setOnClickListener { hideNativeBrowser() }
+        findViewById<ImageButton>(R.id.btnChrome).setOnClickListener {
+            openInChrome(currentBrowserUrl())
+        }
+        findViewById<ImageButton>(R.id.btnTabs).setOnClickListener { showTabPicker() }
+        urlBar.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER)
+            ) {
+                browserNavigate(resolveInput(urlBar.text.toString()))
+                true
+            } else false
+        }
+    }
+
+    /** Google-default search when the string is not a URL (mirrors web resolveNav). */
+    private fun resolveInput(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return "https://www.google.com/"
+        if (s.startsWith("http://", true) || s.startsWith("https://", true)) return s
+        if (s.contains(' ')) {
+            return "https://www.google.com/search?q=" + Uri.encode(s)
+        }
+        if (s.contains('.') && !s.contains(' ')) {
+            return "https://$s"
+        }
+        return "https://www.google.com/search?q=" + Uri.encode(s)
+    }
+
+    fun showNativeBrowser(url: String) {
+        if (tabs.isEmpty()) browserNewTab(url) else browserNavigate(url)
+        browserLayer.visibility = View.VISIBLE
+        notifyJs("nativeBrowserShown", currentBrowserUrl())
+    }
+
+    fun hideNativeBrowser() {
+        browserLayer.visibility = View.GONE
+        notifyJs("nativeBrowserHidden", "")
+    }
+
+    fun browserNavigate(url: String) {
+        val target = resolveInput(url)
+        val w = currentWebView() ?: run {
+            browserNewTab(target)
+            return
+        }
+        urlBar.setText(target)
+        w.loadUrl(target)
+    }
+
+    fun browserBack() {
+        currentWebView()?.let { if (it.canGoBack()) it.goBack() }
+    }
+
+    fun browserForward() {
+        currentWebView()?.let { if (it.canGoForward()) it.goForward() }
+    }
+
+    fun browserReload() {
+        currentWebView()?.reload()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun browserNewTab(url: String) {
+        val w = WebView(this)
+        configureBrowserWebView(w)
+        tabs.add(w)
+        activeTab = tabs.lastIndex
+        browserContainer.removeAllViews()
+        browserContainer.addView(
+            w,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        w.loadUrl(resolveInput(url))
+        browserLayer.visibility = View.VISIBLE
+    }
+
+    private fun currentWebView(): WebView? =
+        if (activeTab in tabs.indices) tabs[activeTab] else null
+
+    fun currentBrowserUrl(): String =
+        currentWebView()?.url ?: "https://www.google.com/"
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureBrowserWebView(w: WebView) {
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        val s = w.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.javaScriptCanOpenWindowsAutomatically = true
+        s.setSupportMultipleWindows(true)
+        s.mediaPlaybackRequiresUserGesture = true
+        s.allowFileAccess = false
+        s.allowContentAccess = false
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
+        s.builtInZoomControls = true
+        s.displayZoomControls = false
+        // Prefer a Chrome-like mobile UA so fewer sites reject "WebView"
+        val chromeUa =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        s.userAgentString = chromeUa
+        w.setBackgroundColor(Color.WHITE)
+        w.webViewClient = SecureWebViewClient(
+            onPage = { url, _ ->
+                if (w === currentWebView()) {
+                    urlBar.setText(url ?: "")
+                }
+            },
+            onError = { msg ->
+                Toast.makeText(this, msg ?: "Load error", Toast.LENGTH_SHORT).show()
+            }
+        )
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (view !== currentWebView()) return
+                loadProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                loadProgress.progress = newProgress
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request ?: return
+                // Ask the user — never auto-grant camera/mic to random sites
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Permission")
+                    .setMessage("This site requests: ${request.resources.joinToString()}")
+                    .setPositiveButton("Allow") { _, _ ->
+                        pendingWebPermission = request
+                        requestAndroidPermissions(request.resources)
+                    }
+                    .setNegativeButton("Deny") { _, _ -> request.deny() }
+                    .show()
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Location")
+                    .setMessage("$origin wants your location")
+                    .setPositiveButton("Allow") { _, _ ->
+                        pendingGeoOrigin = origin
+                        pendingGeoCallback = callback
+                        requestAndroidPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                    }
+                    .setNegativeButton("Deny") { _, _ -> callback?.invoke(origin, false, false) }
+                    .show()
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                if (!isUserGesture) return false
+                browserNewTab("about:blank")
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = currentWebView()
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+    }
+
+    private fun showTabPicker() {
+        if (tabs.isEmpty()) {
+            browserNewTab("https://www.google.com/")
+            return
+        }
+        val labels = tabs.mapIndexed { i, w ->
+            val t = w.title?.takeIf { it.isNotBlank() } ?: w.url ?: "Tab ${i + 1}"
+            "${if (i == activeTab) "• " else ""}${t.take(48)}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Tabs (${tabs.size})")
+            .setItems(labels) { _, which -> switchTab(which) }
+            .setNeutralButton("New tab") { _, _ -> browserNewTab("https://www.google.com/") }
+            .setNegativeButton("Close tab") { _, _ -> closeActiveTab() }
+            .show()
+    }
+
+    private fun switchTab(index: Int) {
+        if (index !in tabs.indices) return
+        activeTab = index
+        browserContainer.removeAllViews()
+        browserContainer.addView(
+            tabs[index],
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        urlBar.setText(tabs[index].url ?: "")
+    }
+
+    private fun closeActiveTab() {
+        if (activeTab !in tabs.indices) return
+        val w = tabs.removeAt(activeTab)
+        w.stopLoading()
+        w.loadUrl("about:blank")
+        w.destroy()
+        if (tabs.isEmpty()) {
+            activeTab = -1
+            hideNativeBrowser()
+            return
+        }
+        activeTab = activeTab.coerceAtMost(tabs.lastIndex)
+        switchTab(activeTab)
+    }
+
+    fun openInChrome(url: String?) {
+        val u = url?.takeIf { it.isNotBlank() } ?: currentBrowserUrl()
+        if (!URLUtil.isNetworkUrl(u)) {
+            Toast.makeText(this, "Not a web URL", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(u)).apply {
+            // Prefer Chrome if installed
+            setPackage("com.android.chrome")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+            } catch (_: Exception) {
+                Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun requestAndroidPermissions(webResources: Array<String>) {
+        val needed = mutableListOf<String>()
+        for (r in webResources) {
+            when {
+                r.contains("VIDEO", true) || r.contains("CAMERA", true) ->
+                    needed += Manifest.permission.CAMERA
+                r.contains("AUDIO", true) || r.contains("MICROPHONE", true) ->
+                    needed += Manifest.permission.RECORD_AUDIO
+                r.contains("LOCATION", true) || r == Manifest.permission.ACCESS_FINE_LOCATION ->
+                    needed += Manifest.permission.ACCESS_FINE_LOCATION
+            }
+        }
+        if (needed.isEmpty()) {
+            pendingWebPermission?.grant(pendingWebPermission?.resources)
+            pendingWebPermission = null
+            return
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }.distinct()
+        if (missing.isEmpty()) {
+            pendingWebPermission?.grant(pendingWebPermission?.resources)
+            pendingWebPermission = null
+            pendingGeoCallback?.invoke(pendingGeoOrigin, true, false)
+            pendingGeoCallback = null
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun notifyJs(event: String, detail: String) {
+        val safe = detail.replace("\\", "\\\\").replace("'", "\\'")
+        vrWebView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'$event',url:'$safe'}}));",
+            null
+        )
+    }
+
+    override fun onPause() {
+        super.onPause()
+        vrWebView.onPause()
+        currentWebView()?.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vrWebView.onResume()
+        currentWebView()?.onResume()
+        hideSystemUi()
+    }
+
+
+    // ---- Phase 4: in-panel live browser (VirtualDisplay → JPEG frames → JS) ----
+
+    fun openPanelBrowser(url: String) {
+        val engine = panelEngine ?: BrowserPanelEngine(
+            applicationContext,
+            onFrameJpegBase64 = { b64 -> pushFrameToJs(b64) },
+            onState = { event, detail -> pushStateToJs(event, detail) }
+        ).also { panelEngine = it }
+        engine.start(url)
+        // Keep VR visible; panel canvas in the web UI shows frames
+    }
+
+    fun closePanelBrowser() {
+        panelEngine?.stop()
+        panelEngine = null
+        vrWebView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'panelBrowserStopped'}}));",
+            null
+        )
+    }
+
+    fun panelNavigate(url: String) {
+        val e = panelEngine
+        if (e == null || !e.isRunning) openPanelBrowser(url)
+        else e.navigate(url)
+    }
+
+    fun panelBack() { panelEngine?.goBack() }
+    fun panelForward() { panelEngine?.goForward() }
+    fun panelReload() { panelEngine?.reload() }
+    fun panelCurrentUrl(): String = panelEngine?.currentUrl() ?: ""
+
+    fun panelPointer(action: String, nx: Float, ny: Float) {
+        val e = panelEngine ?: return
+        val x = nx.coerceIn(0f, 1f) * e.viewportWidth
+        val y = ny.coerceIn(0f, 1f) * e.viewportHeight
+        val a = when (action.lowercase()) {
+            "down" -> android.view.MotionEvent.ACTION_DOWN
+            "move" -> android.view.MotionEvent.ACTION_MOVE
+            "cancel" -> android.view.MotionEvent.ACTION_CANCEL
+            else -> android.view.MotionEvent.ACTION_UP
+        }
+        e.injectPointer(a, x, y)
+    }
+
+    fun panelScroll(dx: Float, dy: Float) {
+        panelEngine?.injectScroll(dx, dy)
+    }
+
+    fun panelTypeText(text: String) {
+        panelEngine?.injectText(text)
+    }
+
+    private fun pushFrameToJs(b64: String) {
+        lastPanelFrameB64 = b64
+        // Lightweight tick only — JS pulls the JPEG via SKVisionNative.latestFrame()
+        vrWebView.post {
+            vrWebView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('skvision-frame'));",
+                null
+            )
+        }
+    }
+
+    fun latestPanelFrameB64(): String = lastPanelFrameB64
+
+    private fun pushStateToJs(event: String, detail: String) {
+        val safe = detail.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+        val script =
+            "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'$event',url:'$safe'}}));"
+        vrWebView.post {
+            vrWebView.evaluateJavascript(script, null)
+        }
+    }
+
+
+    override fun onDestroy() {
+        panelEngine?.stop()
+        panelEngine = null
+        tabs.forEach {
+            it.stopLoading()
+            it.destroy()
+        }
+        tabs.clear()
+        vrWebView.destroy()
+        super.onDestroy()
+    }
+}

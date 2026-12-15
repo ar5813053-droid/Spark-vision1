@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SK Vision</string>
+    <string name="browser_hint">Native Chromium WebView · sites that blocked the iframe can load here</string>
+    <string name="open_chrome">Open in Chrome</string>
+    <string name="close_browser">Back to VR</string>
+</resources>

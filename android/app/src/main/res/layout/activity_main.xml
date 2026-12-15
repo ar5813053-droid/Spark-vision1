@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#05070c">
+
+    <!-- Core SK Vision VR frontend (Three.js / CSS3D) -->
+    <WebView
+        android:id="@+id/vrWebView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Native Chromium browser layer (shown when JS requests a real browser) -->
+    <LinearLayout
+        android:id="@+id/browserLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone"
+        android:background="#12141c"
+        android:elevation="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="8dp"
+            android:gravity="center_vertical"
+            android:background="#E012141C">
+
+            <ImageButton
+                android:id="@+id/btnBack"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Back"
+                android:src="@android:drawable/ic_media_previous"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#f4f7ff" />
+
+            <ImageButton
+                android:id="@+id/btnFwd"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Forward"
+                android:src="@android:drawable/ic_media_next"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#f4f7ff" />
+
+            <ImageButton
+                android:id="@+id/btnReload"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Reload"
+                android:src="@android:drawable/ic_popup_sync"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#f4f7ff" />
+
+            <ImageButton
+                android:id="@+id/btnHome"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Home"
+                android:src="@android:drawable/ic_menu_compass"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#5ee0ff" />
+
+            <EditText
+                android:id="@+id/urlBar"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="6dp"
+                android:background="#28FFFFFF"
+                android:paddingHorizontal="12dp"
+                android:textColor="#f4f7ff"
+                android:textColorHint="#88a0b8"
+                android:hint="Search Google or type URL"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:singleLine="true"
+                android:textSize="15sp" />
+
+            <ImageButton
+                android:id="@+id/btnTabs"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Tabs"
+                android:src="@android:drawable/ic_menu_sort_by_size"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#f4f7ff" />
+
+            <ImageButton
+                android:id="@+id/btnChrome"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Open in Chrome"
+                android:src="@android:drawable/ic_menu_share"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#f4f7ff" />
+
+            <ImageButton
+                android:id="@+id/btnCloseBrowser"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Back to VR"
+                android:src="@android:drawable/ic_menu_close_clear_cancel"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:tint="#5ee0ff" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/loadProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progress="0"
+            android:progressTint="#5ee0ff"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/browserContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+</FrameLayout>
