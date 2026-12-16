@@ -11,10 +11,10 @@
 <style>
 /* VOICE: playful tech demo, Quest-like calm glass
    IDEA: a mixed-reality headset home screen living in your room
-   PICTURE: floating glass screens + real 3D objects over the live camera, ghost hands
+   PICTURE: minimal border-only floating panels over passthrough; Phase 9 lightweight UI
    COLOUR and TYPE: near-black glass, white ink, cyan #5ee0ff accent; system UI font
    LAYOUT: full-bleed camera, 3D panels, small HUD chip + menu sheet + tool bars */
-:root{--acc:#5ee0ff;--glass:rgba(18,20,28,.78);--ink:#f4f7ff}
+:root{--acc:#5ee0ff;--glass:transparent;--ink:#f4f7ff;--border:rgba(255,255,255,.45)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none}
 #cam,#env,#gl,#fx,#hands{position:fixed;inset:0;width:100%;height:100%}
@@ -24,7 +24,7 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -
 #gl{z-index:3}#fx{z-index:4}#hands{z-index:5}
 #world{position:fixed;inset:0;z-index:2}
 #world>div{pointer-events:none}
-.panel{pointer-events:auto;touch-action:none;background:var(--glass);border:1px solid rgba(255,255,255,.14);border-radius:26px;padding:14px;color:var(--ink);box-shadow:0 30px 80px rgba(0,0,0,.45);outline:3px solid transparent;outline-offset:4px;transition:outline-color .15s}
+.panel{pointer-events:auto;touch-action:none;background:transparent;border:1.5px solid var(--border);border-radius:14px;padding:10px;color:var(--ink);box-shadow:none;outline:2px solid transparent;outline-offset:3px}
 .panel.aim{outline-color:rgba(94,224,255,.45)}
 .panel.held{outline-color:var(--acc)}
 .panel[hidden]{display:none}
@@ -64,10 +64,10 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 #chip{display:inline-flex;gap:10px;align-items:center;background:rgba(0,0,0,.5);border-radius:999px;padding:7px 14px;font-size:13px;color:#dfe6f5}
 #chip i{width:9px;height:9px;border-radius:50%;background:#ff5d6c;display:inline-block}
 #chip i.ok{background:#3dff9a}
-#menuBtn{pointer-events:auto;position:absolute;right:14px;bottom:max(18px,env(safe-area-inset-bottom));background:var(--glass);min-height:60px;padding:0 26px}
-#menu{pointer-events:auto;position:absolute;left:12px;right:12px;bottom:max(92px,calc(env(safe-area-inset-bottom) + 82px));background:var(--glass);border:1px solid rgba(255,255,255,.14);border-radius:26px;padding:16px;display:grid;gap:10px;max-width:520px;margin:auto;max-height:calc(100% - 150px);overflow:auto}
+#menuBtn{pointer-events:auto;position:absolute;right:14px;bottom:max(18px,env(safe-area-inset-bottom));background:rgba(0,0,0,.45);border:1px solid var(--border);min-height:52px;padding:0 20px}
+#menu{pointer-events:auto;position:absolute;left:12px;right:12px;bottom:max(92px,calc(env(safe-area-inset-bottom) + 82px));background:rgba(0,0,0,.55);border:1px solid var(--border);border-radius:16px;padding:14px;display:grid;gap:8px;max-width:520px;margin:auto;max-height:calc(100% - 150px);overflow:auto}
 #menu[hidden],.tbar[hidden],#ring[hidden],#shot[hidden]{display:none}
-.hudb{pointer-events:auto;position:absolute;bottom:max(18px,env(safe-area-inset-bottom));background:var(--glass);min-height:60px;width:62px;padding:0;font-size:24px}
+.hudb{pointer-events:auto;position:absolute;bottom:max(18px,env(safe-area-inset-bottom));background:rgba(0,0,0,.45);border:1px solid var(--border);min-height:52px;width:56px;padding:0;font-size:22px}
 #shot{pointer-events:auto;position:absolute;inset:0;background:rgba(0,0,0,.88);display:grid;place-content:center;gap:12px;padding:24px;text-align:center;z-index:3}
 #shot img{max-width:84vw;max-height:66vh;border-radius:18px;border:1px solid rgba(255,255,255,.3);-webkit-touch-callout:default}
 #shot p{margin:0;color:#cdd5ea}
@@ -75,11 +75,14 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 .pctl button{width:80px;min-height:80px;padding:0;font-size:40px;background:var(--glass)}
 #flatBar{top:auto;bottom:max(92px,calc(env(safe-area-inset-bottom) + 84px))}
 #ring{position:absolute;left:0;top:0;width:0;height:0;pointer-events:auto;will-change:transform}
-.app{position:absolute;width:58px;height:58px;margin:-29px 0 0 -29px;min-height:0;padding:0;border-radius:50%;font-size:26px;border:2px solid rgba(255,255,255,.3);color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:pop .35s cubic-bezier(.2,1.4,.4,1) both}
-.app span{display:none;position:absolute;top:64px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:600;white-space:nowrap;text-shadow:0 1px 4px #000}
-.app img.logo{width:30px;height:30px;object-fit:contain;pointer-events:none;display:block;margin:0 auto}
+.app{position:absolute;width:58px;height:58px;margin:-29px 0 0 -29px;min-height:0;padding:0;border-radius:50%;font-size:26px;border:2px solid rgba(255,255,255,.3);color:#fff;box-shadow:none;animation:none}
+.app span{display:none;position:absolute;top:64px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:600;white-space:nowrap;text-shadow:none}
+.app img.logo{width:30px;height:30px;object-fit:contain;pointer-events:none;display:block}
 .app{display:flex;align-items:center;justify-content:center;overflow:visible}
 .panel.grabbing{outline-color:var(--acc)}
+.wbody,.wf,iframe.wf,.wcanvas{background:#fff!important}
+.panel .clk,.panel .wx{background:rgba(0,0,0,.4);border-radius:8px;padding:8px}
+.panel .grab{background:rgba(0,0,0,.35);border-radius:6px}
 .wcanvas{cursor:crosshair;touch-action:none}
 .grab{cursor:grab}
 .held .grab{cursor:grabbing}
@@ -98,7 +101,7 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 button.sel{border-color:var(--acc);color:var(--acc)}
 #url,#wurl,#castCode{flex:1;min-width:0;font:16px inherit;color:var(--ink);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:0 14px;min-height:54px}
-.tbar{pointer-events:auto;position:absolute;left:12px;right:12px;top:max(56px,calc(env(safe-area-inset-top) + 46px));display:flex;gap:8px;flex-wrap:wrap;justify-content:center;background:var(--glass);border-radius:22px;padding:10px;max-width:520px;margin:auto}
+.tbar{pointer-events:auto;position:absolute;left:12px;right:12px;top:max(56px,calc(env(safe-area-inset-top) + 46px));display:flex;gap:8px;flex-wrap:wrap;justify-content:center;background:rgba(0,0,0,.5);border:1px solid var(--border);border-radius:12px;padding:8px;max-width:520px;margin:auto}
 .sw{width:54px;padding:0;border:3px solid rgba(255,255,255,.25)}
 .sw.sel{border-color:#fff}
 #score{font:700 22px/54px inherit;padding:0 10px}
@@ -124,22 +127,12 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
-  <div class="tbar" id="drawBar" hidden>
-    <button class="sw sel" data-act="col" data-c="#5ee0ff" style="background:#5ee0ff"></button>
-    <button class="sw" data-act="col" data-c="#ff4f9a" style="background:#ff4f9a"></button>
-    <button class="sw" data-act="col" data-c="#ffd23f" style="background:#ffd23f"></button>
-    <button class="sw" data-act="col" data-c="#7dff6a" style="background:#7dff6a"></button>
-    <button data-act="penMode" id="penB">✎ Free</button><button data-act="undo">Undo</button><button data-act="clearDraw">Clear</button><button data-act="exitMode">Done</button>
-  </div>
-  <div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
-  <div class="tbar" id="gameBar" hidden>
-    <span id="score">0 · 60s</span><button data-act="exitMode">Quit game</button>
-  </div>
-  <div id="toast"></div>
+<div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
+<div id="toast"></div>
   <div id="ring" hidden></div>
   <div id="menu" hidden>
     <h3>Play</h3>
-    <div class="row"><button data-act="draw">Air draw</button><button data-act="game">Pop game</button><button data-act="obj">Add 3D object</button><button data-act="stHere">Stocks</button></div>
+    <div class="row"><button data-act="obj">Add 3D object</button><button data-act="stHere">Stocks</button></div>
     <h3>World</h3>
     <div class="row"><button data-act="room" id="bRoom" class="sel">My room</button><button data-act="space" id="bSpace">Space</button></div>
     <h3>PS5 cast</h3>
@@ -251,7 +244,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const camera = new THREE.PerspectiveCamera(66, W / H, 1, 20000);
 const scene = new THREE.Scene(), glScene = new THREE.Scene();
 const css = new CSS3DRenderer(); $('#world').appendChild(css.domElement);
-const gl = new THREE.WebGLRenderer({canvas: $('#gl'), alpha: true, antialias: true});
+const gl = new THREE.WebGLRenderer({canvas: $('#gl'), alpha: true, antialias: false, powerPreference: 'high-performance'});
 gl.setPixelRatio(DPR); gl.setClearColor(0x000000, 0);
 glScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(800, 1600, 900); glScene.add(sun);
@@ -653,9 +646,9 @@ addEventListener('skvision-native', e => {
     if (cur !== d.url) webHist.push(d.url);
   }
 });
-const clock = makePanel(`<div class="clk"><b class="t">--:--</b><span class="d"></span></div>`, 330, 'clockp');
-const wx = makePanel(`<div class="wx"><div class="wxTop"><b class="wxT">--°</b><span class="wxI">⛅</span></div>
-  <div id="wxC" class="wxC">Getting weather…</div><div class="sub wxL"></div><div class="hrs wxH"></div></div>`, 380, 'wxp');
+const clock = makePanel(`<div class="clk"><b class="t">--:--</b><br><span class="d"></span></div>`, 260, 'clockp');
+const wx = makePanel(`<div class="wx"><div class="wxTop"><b class="wxT">--°</b> <span class="wxI">--</span></div>
+  <div class="wxC">Weather</div><div class="sub wxL"></div></div>`, 300, 'wxp');
 
 function tickClock(){
   const d = new Date();
@@ -679,30 +672,23 @@ function resizeP(o, k){ o.userData.dist = THREE.MathUtils.clamp(o.userData.dist 
 const WMO = c => c === 0 ? ['☀️', 'Clear'] : c <= 2 ? ['⛅', 'Partly cloudy'] : c === 3 ? ['☁️', 'Cloudy'] : c <= 48 ? ['🌫️', 'Fog'] :
   c <= 57 ? ['🌦️', 'Drizzle'] : c <= 67 ? ['🌧️', 'Rain'] : c <= 77 ? ['❄️', 'Snow'] : c <= 82 ? ['🌦️', 'Showers'] : ['⛈️', 'Thunderstorm'];
 async function loadWeather(){
-  let lat = 11.0168, lon = 76.9558, name = 'Coimbatore';
+  let lat = 11.0168, lon = 76.9558, name = '';
   try {
     const p = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, {timeout: 8000, maximumAge: 600000}));
-    lat = p.coords.latitude; lon = p.coords.longitude; name = '';
+    lat = p.coords.latitude; lon = p.coords.longitude;
   } catch {}
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto`);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`);
     const d = await r.json(), c = d.current, [ic, txt] = WMO(c.weather_code);
     q(wx, '.wxT').textContent = Math.round(c.temperature_2m) + '°';
     q(wx, '.wxI').textContent = ic;
-    q(wx, '.wxC').textContent = `${txt} · H ${Math.round(d.daily.temperature_2m_max[0])}° L ${Math.round(d.daily.temperature_2m_min[0])}°`;
-    const i0 = Math.max(0, d.hourly.time.findIndex(t => t >= c.time.slice(0, 13)));
-    q(wx, '.wxH').innerHTML = [1, 2, 3, 4, 5].map(k => {
-      const i = i0 + k, t = d.hourly.time[i]; if (!t) return '';
-      return `<div>${t.slice(11, 13)}h<i>${WMO(d.hourly.weather_code[i])[0]}</i>${Math.round(d.hourly.temperature_2m[i])}°</div>`;
-    }).join('');
-    if (!name){
-      try {
-        const g = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)).json();
-        name = g.city || g.locality || g.principalSubdivision || 'Your location';
-      } catch { name = 'Your location'; }
-    }
-    q(wx, '.wxL').textContent = `${name} · Humidity ${c.relative_humidity_2m}% · Wind ${Math.round(c.wind_speed_10m)} km/h`;
-  } catch { q(wx, '.wxC').textContent = 'Weather unavailable right now'; }
+    q(wx, '.wxC').textContent = txt;
+    const mx = d.daily && d.daily.temperature_2m_max ? Math.round(d.daily.temperature_2m_max[0]) : '—';
+    const mn = d.daily && d.daily.temperature_2m_min ? Math.round(d.daily.temperature_2m_min[0]) : '—';
+    q(wx, '.wxL').textContent = (name || `${lat.toFixed(2)},${lon.toFixed(2)}`) + ` · H${mx}° L${mn}°`;
+  } catch (e) {
+    q(wx, '.wxC').textContent = 'Weather unavailable';
+  }
 }
 
 /* ---------- YouTube via the embed's postMessage API ---------- */
@@ -836,7 +822,7 @@ function objAt(x, y){
 }
 function animObjects(dt, t){
   for (const o of objects){
-    if (o.userData.spin) o.rotation.y += dt * .5;
+    /* Phase 9: no idle spin */
     const m = o.userData.moon; if (m) m.position.set(Math.cos(t * .8) * 260, Math.sin(t * .8) * 40, Math.sin(t * .8) * 260);
     const f = o.userData.flame; if (f) f.scale.y = .8 + Math.sin(t * 30) * .2;
   }
@@ -846,7 +832,7 @@ function animObjects(dt, t){
 let mode = 'ui';
 function setMode(m){
   if (mode === 'game' && m !== 'game') endGame();
-  mode = m; $('#drawBar').hidden = m !== 'draw'; $('#gameBar').hidden = m !== 'game';
+  mode = m;
   toggleMenu(false);
 }
 /* air drawing: strokes live in 3D, hand size sets depth */
@@ -865,73 +851,13 @@ function penPoint(x, y, size){
 /* pop game */
 const balloons = [], parts = [];
 let game = null;
-function startGame(){
-  setMode('game'); balloons.forEach(b => glScene.remove(b)); balloons.length = 0;
-  game = {t: 60, score: 0, spawn: 0, f: flatFwd()};
-  toast('Touch balloons with your fingertip!');
-}
-function spawnBalloon(){
-  const g = new THREE.Group(), col = new THREE.Color().setHSL(Math.random(), .85, .58);
-  const b = new THREE.Mesh(new THREE.SphereGeometry(60, 28, 20), std(col, {roughness: .25, metalness: .1})); b.scale.y = 1.15; g.add(b);
-  const knot = new THREE.Mesh(new THREE.ConeGeometry(9, 14, 10), std(col)); knot.position.y = -72; knot.rotation.x = Math.PI; g.add(knot);
-  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -78, 0), new THREE.Vector3(8, -150, 0), new THREE.Vector3(-4, -220, 0)]), new THREE.LineBasicMaterial({color: 0xffffff})));
-  const dir = game.f.clone().applyAxisAngle(UP, (Math.random() - .5) * 2.2); dir.y += Math.random() * .3 - .3; dir.normalize();
-  g.position.copy(dir).multiplyScalar(900 + Math.random() * 500);
-  g.userData = {vy: 45 + Math.random() * 50, life: 0, col: '#' + col.getHexString(), ph: Math.random() * 6};
-  glScene.add(g); balloons.push(g);
-}
-function updGame(dt, tips){
-  if (!game) return;
-  game.t -= dt; game.spawn -= dt;
-  if (game.spawn <= 0){ spawnBalloon(); game.spawn = Math.max(.45, .95 - (60 - game.t) * .008); }
-  const fl = focal();
-  for (let i = balloons.length - 1; i >= 0; i--){
-    const b = balloons[i], u = b.userData; u.life += dt;
-    b.position.y += u.vy * dt; b.position.x += Math.sin(u.life * 2 + u.ph) * 12 * dt;
-    if (u.life > 10){ glScene.remove(b); balloons.splice(i, 1); continue; }
-    const [x, y, z] = scrOf(b.position); if (z > 1) continue;
-    const depth = -tv.copy(b.position).applyMatrix4(camera.matrixWorldInverse).z;
-    const r = 70 * fl / depth;
-    if (tips.some(p => Math.hypot(p[0] - x, p[1] - y) < r * 1.15)){
-      game.score++; glScene.remove(b); balloons.splice(i, 1);
-      for (let k = 0; k < 16; k++){ const a = Math.random() * 7, s = 120 + Math.random() * 260; parts.push({x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: .6, c: u.col}); }
-    }
-  }
-  $('#score').textContent = `${game.score} popped · ${Math.ceil(game.t)}s`;
-  if (game.t <= 0) setMode('ui');
-}
-function endGame(){
-  if (!game) return;
-  let best = 0; try { best = Math.max(+localStorage.getItem('skv-best') || 0, game.score); localStorage.setItem('skv-best', best); } catch { best = game.score; }
-  toast(`Game over! ${game.score} popped · Best ${best}`);
-  balloons.forEach(b => glScene.remove(b)); balloons.length = 0; game = null;
-}
-function drawFx(dt){
-  fx.clearRect(0, 0, W, H);
-  fx.lineCap = fx.lineJoin = 'round';
-  for (const s of strokes){
-    if (s.pts.length < 2) continue;
-    if (s.panel && s.panel.element.hidden) continue;
-    const w = (s.panel ? 6 : 9) * 1000 / strokeWorld(s, s.pts[0]).length();
-    for (const [lw, alpha, col] of [[w * 2.6, .25, s.c], [w, 1, s.c], [w * .35, .9, '#fff']]){
-      fx.globalAlpha = alpha; fx.strokeStyle = col; fx.lineWidth = lw; fx.beginPath();
-      let pen = false;
-      for (const v of s.pts){
-        const [x, y, z] = scrOf(strokeWorld(s, v));
-        if (z > 1){ pen = false; continue; }
-        pen ? fx.lineTo(x, y) : fx.moveTo(x, y); pen = true;
-      }
-      fx.stroke();
-    }
-  }
-  fx.globalAlpha = 1;
-  for (let i = parts.length - 1; i >= 0; i--){
-    const p = parts[i]; p.l -= dt; if (p.l <= 0){ parts.splice(i, 1); continue; }
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt;
-    fx.globalAlpha = p.l / .6; fx.fillStyle = p.c; fx.beginPath(); fx.arc(p.x, p.y, 6, 0, 7); fx.fill();
-  }
-  fx.globalAlpha = 1;
-}
+function startGame(){ toast('Pop game removed'); }
+function spawnBalloon(){}
+function updGame(dt, tips){}
+function endGame(){ game = null; }
+
+function drawFx(dt){ /* Phase 9: decorative FX removed */ }
+
 
 /* ---------- actions (finger tap, point-and-hold, or pinch) ---------- */
 const menu = $('#menu');
@@ -945,8 +871,6 @@ const APPS = [
   ['Spotify', 'spotify', '#1DB954', 'spotify'],
   ['Maps', 'maps', '#34a853', 'maps'],
   ['Keyboard', 'keyboard', '#6c7385', 'kb'],
-  ['Draw', 'draw', '#ff4f9a', 'draw'],
-  ['Pop game', 'game', '#ffb020', 'game'],
   ['3D', 'obj3d', '#14b8d6', 'obj'],
   ['Space', 'space', '#1a1040', 'worldT'],
   ['Weather', 'weather', '#38bdf8', 'wxHere'],
@@ -1124,8 +1048,8 @@ const acts = {
     openWeb('https://m.youtube.com/results?search_query=' + encodeURIComponent(raw));
     toggleMenu(false);
   },
-  draw: () => { setMode('draw'); toast('Pinch and move to draw. Hand closer = nearer'); },
-  game: () => startGame(),
+  draw: () => toast('Air draw removed in Phase 9'),
+  game: () => toast('Pop game removed in Phase 9'),
   obj: () => { addObject(); toggleMenu(false); },
   clearObj: () => { objects.forEach(o => glScene.remove(o)); objects.length = 0; },
   col: e => { penColor = e.dataset.c; document.querySelectorAll('.sw').forEach(b => b.classList.toggle('sel', b === e)); },
@@ -1365,11 +1289,6 @@ function pinchStart(size){
       }
     }
   }
-  if (mode === 'draw'){
-    const p = panelAt(cur.x, cur.y), loc = p && onPanel(p, cur.x, cur.y);
-    stroke = loc ? {c: penColor, panel: p, pts: [loc]} : {c: penColor, pts: [penPoint(cur.x, cur.y, size)]};
-    stroke.line = penLine; strokes.push(stroke); return;
-  }
   if (mode !== 'ui') return;
   const o = objAt(cur.x, cur.y);
   if (o){ startDrag('obj', o, cur.x, cur.y); return; }
@@ -1392,7 +1311,7 @@ function pinchEnd(){
   }
   pinching = false;
   if (pend && !drag && pend.video && performance.now() - pend.t < 350) playTimer = setTimeout(() => acts.play(), 380);
-  pend = null; stroke = null; endDrag();
+  pend = null; stroke = null; endDrag(); /* draw removed */
 }
 /* left/right hands (labels relative to the back / environment camera).
    handCfg.pointer = which hand drives the cursor; more roles can be assigned later. */
@@ -1450,13 +1369,6 @@ function handle(dt){
     } else if (uv){
       sendBrowserPointer('move', uv.nx, uv.ny);
       lastPtr = uv;
-    }
-  }
-  if (pinching && stroke){
-    const np = stroke.panel ? onPanel(stroke.panel, cur.x, cur.y) : penPoint(cur.x, cur.y, size);
-    if (np){
-      if (stroke.line) stroke.pts[1] = np;
-      else { const [lx, ly] = scrOf(strokeWorld(stroke, stroke.pts[stroke.pts.length - 1])); if (Math.hypot(lx - cur.x, ly - cur.y) > 3) stroke.pts.push(np); }
     }
   }
   if (drag && pinching){
