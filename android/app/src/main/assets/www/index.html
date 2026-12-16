@@ -195,6 +195,10 @@ const PERF = {
   frameMs: 0,
   drops: 0,
   handHz: 0,
+  inferMs: 0,
+  prepMs: 0,
+  handMs: 0,
+  camFps: 0,
   browserHz: 0,
   lastHandT: 0,
   handCount: 0,
@@ -223,6 +227,15 @@ function applyPerfMode(mode, announce = true){
     HAND_EVERY = 2; HAND_COMPLEXITY = 0;
   }
   try { resize(); } catch {}
+  /* Inference canvas resolution (preview video stays full-res) */
+  try {
+    if (typeof INF !== 'undefined'){
+      if (PERF.mode === 0){ INF.w = 480; INF.h = 360; }
+      else if (PERF.mode === 2){ INF.w = 256; INF.h = 192; }
+      else { INF.w = 320; INF.h = 240; }
+      if (INF.canvas){ INF.canvas.width = INF.w; INF.canvas.height = INF.h; }
+    }
+  } catch {}
   /* HandLandmarker options fixed at create; rate controlled via HAND_EVERY */
   if (announce){
     const names = ['Quality', 'Balanced', 'Performance'];
@@ -1218,26 +1231,99 @@ function toScr(p){
   const vw = cam.videoWidth, vh = cam.videoHeight, s = Math.max(W / vw, H / vh);
   return [p.x * vw * s + (W - vw * s) / 2, p.y * vh * s + (H - vh * s) / 2];
 }
+/* Phase 8.1: low-res inference canvas + adaptive rate (preview stays full-res) */
+const INF = { w: 320, h: 240, canvas: null, ctx: null, delegate: 'GPU' };
+function ensureInfCanvas(){
+  if (INF.canvas) return;
+  INF.canvas = document.createElement('canvas');
+  INF.canvas.width = INF.w; INF.canvas.height = INF.h;
+  INF.ctx = INF.canvas.getContext('2d', { alpha: false, desynchronized: true });
+}
 async function loadHands(st){
   const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
   const {FilesetResolver, HandLandmarker} = await import(base + '/vision_bundle.mjs');
   const files = await FilesetResolver.forVisionTasks(base + '/wasm');
-  const opts = d => ({baseOptions: {modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: d},
-    runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minTrackingConfidence: .5});
-  try { hl = await HandLandmarker.createFromOptions(files, opts('GPU')); }
-  catch { st('GPU busy, using CPU…'); hl = await HandLandmarker.createFromOptions(files, opts('CPU')); }
+  ensureInfCanvas();
+  /* Slightly higher min confidence reduces wasted tracking work on noise */
+  const opts = d => ({baseOptions: {
+      modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+      delegate: d
+    },
+    runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5});
+  /* Prefer GPU, fall back to CPU — do not assume GPU is faster on all Adreno drivers */
+  try {
+    hl = await HandLandmarker.createFromOptions(files, opts('GPU'));
+    INF.delegate = 'GPU';
+  } catch {
+    st('GPU delegate unavailable, using CPU…');
+    hl = await HandLandmarker.createFromOptions(files, opts('CPU'));
+    INF.delegate = 'CPU';
+  }
 }
 let handsPaused = false;
+let handPresent = false, handMoving = false, lastTip = null;
+let trackScheduled = false, trackBusy = false;
+/** Adaptive interval: fewer inferences when idle/absent, full rate when pinching/moving */
+function adaptiveHandEvery(){
+  if (pinching || (drag && drag.kind)) return 1;
+  if (handMoving) return Math.max(1, HAND_EVERY);
+  if (handPresent) return Math.max(HAND_EVERY, 2);
+  return Math.max(HAND_EVERY + 1, 3); /* search mode when no hand */
+}
 function track(now){
-  if (handsPaused || !hl || cam.readyState < 2 || cam.currentTime === lastT) return;
-  lastT = cam.currentTime;
+  if (handsPaused || !hl || trackBusy || cam.readyState < 2) return;
+  if (cam.currentTime === lastT) return; /* same camera frame — drop */
+  const every = adaptiveHandEvery();
   handFrame = (handFrame + 1) | 0;
-  if (HAND_EVERY > 1 && (handFrame % HAND_EVERY) !== 0) return;
+  if (every > 1 && (handFrame % every) !== 0) return;
+  lastT = cam.currentTime;
+  ensureInfCanvas();
+  const t0 = performance.now();
   try {
-    res = hl.detectForVideo(cam, now);
+    /* Downscale into fixed buffer — landmarks stay normalized 0..1 */
+    INF.ctx.drawImage(cam, 0, 0, INF.w, INF.h);
+    const t1 = performance.now();
+    const out = hl.detectForVideo(INF.canvas, now);
+    const t2 = performance.now();
+    res = out;
     frames++;
     PERF.handCount++;
-  } catch {}
+    PERF.inferMs = PERF.inferMs * 0.85 + (t2 - t1) * 0.15;
+    PERF.prepMs = PERF.prepMs * 0.85 + (t1 - t0) * 0.15;
+    PERF.handMs = PERF.handMs * 0.85 + (t2 - t0) * 0.15;
+    const n = (out && out.landmarks && out.landmarks.length) || 0;
+    handPresent = n > 0;
+    if (handPresent && out.landmarks[0]){
+      const tip = out.landmarks[0][8];
+      if (lastTip){
+        const d = Math.hypot(tip.x - lastTip.x, tip.y - lastTip.y);
+        handMoving = d > 0.012;
+      }
+      lastTip = { x: tip.x, y: tip.y };
+    } else {
+      lastTip = null; handMoving = false;
+    }
+  } catch (e) {
+    /* keep last res */
+  }
+}
+/** Run tracking after paint so inference does not delay the current frame's render */
+function scheduleTrack(now){
+  if (trackScheduled || handsPaused || !hl) return;
+  trackScheduled = true;
+  const run = () => {
+    trackScheduled = false;
+    if (trackBusy) return;
+    trackBusy = true;
+    try { track(performance.now()); } finally { trackBusy = false; }
+  };
+  /* Prefer idle callback; fall back to immediate microtask after rAF */
+  if (typeof requestIdleCallback === 'function'){
+    requestIdleCallback(run, { timeout: 24 });
+  } else {
+    setTimeout(run, 0);
+  }
 }
 
 const cur = {x: 0, y: 0, on: false};
@@ -1340,7 +1426,7 @@ function handle(dt){
     for (const o of panels) o.element.classList.remove('aim');
     return [];
   }
-  if (showSkel) hands.forEach(P => drawHand(P, dist(P[0], P[9])));
+  if (showSkel && (PERF.mode < 2 || pinching || handMoving)) hands.forEach(P => drawHand(P, dist(P[0], P[9])));
   const P = hands[0], size = dist(P[0], P[9]) || 1, pd = dist(P[4], P[8]) / size;
   const ext = (t, p) => dist(P[0], P[t]) > dist(P[0], P[p]) * 1.12;
   const pointing = ext(8, 6) && !ext(12, 10) && !ext(16, 14) && pd > .42;
@@ -1535,7 +1621,8 @@ function snapshot(){
 let prev = performance.now();
 function loop(now){
   const dt = Math.min(.1, (now - prev) / 1000); prev = now;
-  updCam(); track(now);
+  updCam();
+  /* Use last landmarks for gestures this frame; run MediaPipe after render (Phase 8.1) */
   const tips = handle(dt);
   if (touchTip) tips.push(touchTip);
   updGame(dt, tips); animObjects(dt, now / 1000);
@@ -1568,8 +1655,11 @@ function loop(now){
       $('#perfHud').textContent =
         `mode ${['Quality','Balanced','Perf'][PERF.mode]}\n` +
         `fps ${PERF.fps}  frame ${PERF.frameMs.toFixed(1)}ms\n` +
-        `handHz ${PERF.handHz}  browserHz ${PERF.browserHz}\n` +
-        `drops ${PERF.drops}  dpr ${DPR}\n` +
+        `handHz ${PERF.handHz}  infer ${PERF.inferMs.toFixed(1)}ms\n` +
+        `prep ${PERF.prepMs.toFixed(1)}ms  totalHand ${PERF.handMs.toFixed(1)}ms\n` +
+        `browserHz ${PERF.browserHz}  drops ${PERF.drops}\n` +
+        `dpr ${DPR}  inf ${INF.w}x${INF.h} ${INF.delegate}\n` +
+        `hand ${handPresent ? (handMoving ? 'move' : 'still') : 'none'} every ${adaptiveHandEvery()}\n` +
         heap + bstats + (therm ? `thermal ${therm}\n` : '');
     }
     /* auto downshift if sustained low FPS */
@@ -1580,6 +1670,7 @@ function loop(now){
       if (PERF.mode < 2) applyPerfMode(2, true);
     }
   }
+  scheduleTrack(now);
   requestAnimationFrame(loop);
 }
 /* finger touches also pop balloons */
