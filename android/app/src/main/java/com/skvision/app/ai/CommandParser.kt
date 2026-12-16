@@ -30,6 +30,8 @@ object CommandParser {
             )
         }
 
+        // Compound: open youtube and search for ...
+        matchCompound(text)?.let { return it }
         // Pattern: search X on youtube / google
         matchSearch(text)?.let { return it }
         // Pattern: play X on youtube
@@ -48,6 +50,22 @@ object CommandParser {
             }
         }
         return best?.let { ParsedCommand(it.first, confidence = 0.9f) }
+    }
+
+    private fun matchCompound(text: String): ParsedCommand? {
+        val yt = Regex("open\s+youtube(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)").find(text)
+        if (yt != null) {
+            val q = yt.groupValues[1].trim()
+            val cmd = CommandRegistry.byId("search_youtube")!!
+            return ParsedCommand(cmd, mapOf("query" to q))
+        }
+        val g = Regex("open\s+google(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)").find(text)
+        if (g != null) {
+            val q = g.groupValues[1].trim()
+            val cmd = CommandRegistry.byId("search_google")!!
+            return ParsedCommand(cmd, mapOf("query" to q))
+        }
+        return null
     }
 
     private fun matchSearch(text: String): ParsedCommand? {

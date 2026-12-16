@@ -42,6 +42,13 @@ class CommandParserTest {
         assertEquals(CommandRegistry.all.size, CommandRegistry.all.map { it.id }.toSet().size)
     }
 
+    @Test fun compoundYoutube() {
+        val p = CommandParser.parse("Open YouTube and search for artificial intelligence tutorials")
+        assertNotNull(p)
+        assertEquals("search_youtube", p!!.command.id)
+        assertTrue(p.params["query"]!!.contains("artificial intelligence"))
+    }
+
     @Test fun confirmRequired() {
         val p = CommandParser.parse("Close all windows")
         assertNotNull(p)

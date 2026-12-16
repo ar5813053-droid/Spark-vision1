@@ -2,6 +2,7 @@ package com.skvision.app.ai
 
 import android.app.Activity
 import android.webkit.WebView
+import android.util.Log
 import org.json.JSONObject
 
 /**
@@ -60,13 +61,16 @@ class SparkAIManager(
     private fun onRecognized(text: String) {
         stt.stop()
         setState(State.PROCESSING, text)
+        Log.i("SparkAI", "VOICE_COMMAND_INCOMING $text")
         val now = System.currentTimeMillis()
-        if (now - lastExecAt < 600) {
+        if (now - lastExecAt < 400) {
+            Log.i("SparkAI", "VOICE_COMMAND_FAILED debounce")
             setState(State.IDLE, "")
             return
         }
         val pending = pendingConfirm
         val parsed = CommandParser.parse(text)
+        Log.i("SparkAI", "VOICE_COMMAND_PARSED ${parsed?.command?.id ?: "null"}")
         if (pending != null) {
             if (parsed?.command?.id == "confirm_yes") {
                 pendingConfirm = null
@@ -104,6 +108,7 @@ class SparkAIManager(
         payload.put("id", parsed.command.id)
         for ((k, v) in parsed.params) payload.put(k, v)
         val js = "window.dispatchEvent(new CustomEvent('spark-ai-command',{detail:$payload}));"
+        Log.i("SparkAI", "VOICE_COMMAND_EXECUTED ${parsed.command.id} ${parsed.params}")
         activity.runOnUiThread {
             webView.evaluateJavascript(js, null)
         }
