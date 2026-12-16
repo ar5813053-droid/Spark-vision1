@@ -77,8 +77,18 @@ class SKVisionBridge(private val host: MainActivity) {
     }
 
     @JavascriptInterface
+    fun pointer2(action: String?, nx: Float, ny: Float) {
+        host.panelPointer2(action ?: "up", nx, ny)
+    }
+
+    @JavascriptInterface
     fun scroll(dx: Float, dy: Float) {
         host.panelScroll(dx, dy)
+    }
+
+    @JavascriptInterface
+    fun endScroll() {
+        host.panelEndScroll()
     }
 
     @JavascriptInterface

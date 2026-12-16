@@ -488,17 +488,22 @@ class MainActivity : AppCompatActivity() {
         val e = panelEngine ?: return
         val x = nx.coerceIn(0f, 1f) * e.viewportWidth
         val y = ny.coerceIn(0f, 1f) * e.viewportHeight
-        val a = when (action.lowercase()) {
-            "down" -> android.view.MotionEvent.ACTION_DOWN
-            "move" -> android.view.MotionEvent.ACTION_MOVE
-            "cancel" -> android.view.MotionEvent.ACTION_CANCEL
-            else -> android.view.MotionEvent.ACTION_UP
-        }
-        e.injectPointer(a, x, y)
+        e.injectPointer(action, x, y)
+    }
+
+    fun panelPointer2(action: String, nx: Float, ny: Float) {
+        val e = panelEngine ?: return
+        val x = nx.coerceIn(0f, 1f) * e.viewportWidth
+        val y = ny.coerceIn(0f, 1f) * e.viewportHeight
+        e.injectPointer2(action, x, y)
     }
 
     fun panelScroll(dx: Float, dy: Float) {
         panelEngine?.injectScroll(dx, dy)
+    }
+
+    fun panelEndScroll() {
+        panelEngine?.endScrollGesture()
     }
 
     fun panelTypeText(text: String) {

@@ -254,7 +254,7 @@ const info = makePanel(`
 const web = makePanel(`
   <div class="wbar"><button data-act="wBack" title="Back">◀</button><button data-act="wFwd" title="Forward">▶</button><button data-act="wReload" title="Reload">↻</button><button data-act="wHome" title="Home">⌂</button>
     <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button data-act="wClose">Close</button></div>
-  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:2;width:100%;height:100%;display:none;background:#111;touch-action:none"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
+  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#111;touch-action:none;pointer-events:auto"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
   <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
     .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
 web.element.hidden = true;
@@ -419,54 +419,82 @@ function sendBrowserScroll(dx, dy){
 function bindPanelInput(){
   const c = panelCanvas(); if (!c || c._skvBound) return;
   c._skvBound = true;
-  let mode = null; /* 'tap' | 'scroll' */
+  let mode = null;
   let down = null;
-  const send = (action, ev) => {
-    const p = panelNormFromEvent(ev); if (!p) return;
-    sendBrowserPointer(action, p.nx, p.ny);
-    lastPtr = p;
+  let lastT = 0;
+  let p2 = null;
+  const send = (action, nx, ny) => {
+    const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+    try { nb.pointer(action, nx, ny); } catch {}
+    lastPtr = { nx, ny };
+  };
+  const send2 = (action, nx, ny) => {
+    const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+    try { if (nb.pointer2) nb.pointer2(action, nx, ny); } catch {}
   };
   c.addEventListener('pointerdown', e => {
     if (!panelTexOn) return;
-    panelPtrDown = true; panelInteract = true;
-    c.setPointerCapture(e.pointerId);
-    down = panelNormFromEvent(e); mode = 'tap';
-    send('down', e);
     e.preventDefault(); e.stopPropagation();
+    const p = panelNormFromEvent(e); if (!p) return;
+    panelPtrDown = true; panelInteract = true; browserFocus = true;
+    try { c.setPointerCapture(e.pointerId); } catch {}
+    if (e.isPrimary === false || (p2 && e.pointerId !== p2.id)){
+      p2 = { id: e.pointerId, ...p };
+      send2('down', p.nx, p.ny);
+      return;
+    }
+    down = p; mode = 'tap'; lastT = performance.now();
+    send('down', p.nx, p.ny);
   });
   c.addEventListener('pointermove', e => {
-    if (!panelPtrDown || !panelTexOn) return;
-    const p = panelNormFromEvent(e);
-    if (p && down){
-      const dx = (p.nx - down.nx) * 1280;
-      const dy = (p.ny - down.ny) * 720;
-      if (Math.hypot(dx, dy) > 12) mode = 'scroll';
-      if (mode === 'scroll' && lastPtr){
-        const sdx = (p.nx - lastPtr.nx) * 1280;
-        const sdy = (p.ny - lastPtr.ny) * 720;
-        sendBrowserScroll(sdx, sdy);
-      }
-    }
-    send('move', e);
-    e.preventDefault(); e.stopPropagation();
-  });
-  c.addEventListener('pointerup', e => {
     if (!panelTexOn) return;
-    send('up', e);
-    panelPtrDown = false; panelInteract = false; down = null; mode = null;
+    if (!panelPtrDown && e.buttons === 0) return;
     e.preventDefault(); e.stopPropagation();
+    const p = panelNormFromEvent(e); if (!p) return;
+    if (p2 && e.pointerId === p2.id){
+      send2('move', p.nx, p.ny);
+      return;
+    }
+    if (!panelPtrDown) return;
+    if (down){
+      const dx = (p.nx - down.nx) * 1280, dy = (p.ny - down.ny) * 720;
+      if (Math.hypot(dx, dy) > 10) mode = 'scroll';
+    }
+    /* high-rate moves — no throttle for accurate Google taps/drags */
+    send('move', p.nx, p.ny);
+    if (mode === 'scroll' && lastPtr){
+      const sdx = (p.nx - lastPtr.nx) * 1280, sdy = (p.ny - lastPtr.ny) * 720;
+      if (Math.hypot(sdx, sdy) > 0.5) sendBrowserScroll(sdx, sdy);
+    }
   });
-  c.addEventListener('pointercancel', e => {
-    sendBrowserPointer('cancel', 0.5, 0.5);
-    panelPtrDown = false; panelInteract = false;
+  const endPtr = (e, cancel) => {
+    if (!panelTexOn) return;
+    e.preventDefault(); e.stopPropagation();
+    const p = panelNormFromEvent(e) || lastPtr || { nx: 0.5, ny: 0.5 };
+    if (p2 && e.pointerId === p2.id){
+      send2(cancel ? 'cancel' : 'up', p.nx, p.ny);
+      p2 = null;
+      return;
+    }
+    send(cancel ? 'cancel' : 'up', p.nx, p.ny);
+    try { const nb = nativeBridge(); if (nb && nb.endScroll) nb.endScroll(); } catch {}
+    panelPtrDown = false; panelInteract = false; down = null; mode = null;
+  };
+  c.addEventListener('pointerup', e => endPtr(e, false));
+  c.addEventListener('pointercancel', e => endPtr(e, true));
+  c.addEventListener('lostpointercapture', e => {
+    if (panelPtrDown) endPtr(e, true);
   });
   c.addEventListener('wheel', e => {
     if (!panelTexOn) return;
     sendBrowserScroll(e.deltaX, e.deltaY);
     e.preventDefault();
   }, { passive: false });
+  /* context menu / long-press: still forward as sustained down handled natively */
+  c.addEventListener('contextmenu', e => { e.preventDefault(); });
 }
 bindPanelInput();
+
 
 function isLikelyUrl(s){
   s = (s || '').trim();

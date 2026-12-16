@@ -11,7 +11,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
-import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -19,29 +19,25 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Live Chromium WebView → VirtualDisplay → ImageReader frames → JPEG base64 → JS canvas
- * on the existing SK Vision floating browser panel.
+ * Live Chromium WebView on VirtualDisplay → ImageReader → JPEG → VR panel canvas.
  *
- * Why not SurfaceTexture → WebGL OES external texture?
- * The Three.js app runs *inside* a Chromium WebView. That WebGL context cannot import an
- * Android SurfaceTexture. Zero-copy GPU sharing would require a native OpenGL compositor
- * that replaces the WebView-hosted frontend. This engine keeps the existing architecture
- * and delivers live interactive pages into the CSS3D panel via throttled frame transfer.
- *
- * Prototype resolution: 1280×720 (configurable).
+ * Phase 6 coordinate contract:
+ * - VirtualDisplay 1280×720 at 160 DPI ⇒ density 1.0
+ * - WebView layout exactly WIDTH×HEIGHT CSS/view pixels
+ * - Touch nx,ny ∈ [0,1] → x=nx*WIDTH, y=ny*HEIGHT
  */
 class BrowserPanelEngine(
     private val appContext: Context,
@@ -52,25 +48,31 @@ class BrowserPanelEngine(
         private const val TAG = "BrowserPanelEngine"
         const val WIDTH = 1280
         const val HEIGHT = 720
-        private const val DPI = 240
-        /** Target delivery rate to JS (device will clamp under load). */
-        private const val MIN_FRAME_INTERVAL_MS = 66L // ~15 fps prototype
-        private const val JPEG_QUALITY = 55
+        private const val DPI = 160
+        private const val MIN_FRAME_INTERVAL_MS = 33L
+        private const val JPEG_QUALITY = 60
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var renderThread: HandlerThread? = null
     private var renderHandler: Handler? = null
-
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: BrowserPresentation? = null
     private var webView: WebView? = null
-
     private var lastFrameSentAt = 0L
     private var running = false
     private val reusableBitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
-    private val jpegBuf = ByteArrayOutputStream(128 * 1024)
+    private val jpegBuf = ByteArrayOutputStream(192 * 1024)
+
+    private var gestureDownTime = 0L
+    private var lastX = WIDTH / 2f
+    private var lastY = HEIGHT / 2f
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+    private val recentMoves = ArrayList<LongArray>(16)
+    private var pointer2Active = false
 
     val isRunning: Boolean get() = running
     val viewportWidth: Int get() = WIDTH
@@ -90,25 +92,18 @@ class BrowserPanelEngine(
         val thread = HandlerThread("skv-browser-frames").also { it.start() }
         renderThread = thread
         renderHandler = Handler(thread.looper)
-
         mainHandler.post {
             try {
                 val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3)
                 imageReader = reader
                 reader.setOnImageAvailableListener({ r -> onImageAvailable(r) }, renderHandler)
-
                 val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val vd = dm.createVirtualDisplay(
-                    "skv-browser",
-                    WIDTH,
-                    HEIGHT,
-                    DPI,
-                    reader.surface,
+                    "skv-browser", WIDTH, HEIGHT, DPI, reader.surface,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 )
                 virtualDisplay = vd
-
                 val pres = BrowserPresentation(appContext, vd.display)
                 presentation = pres
                 pres.show()
@@ -116,9 +111,9 @@ class BrowserPanelEngine(
                 configureWebView(pres.webView)
                 pres.webView.loadUrl(initialUrl)
                 onState("started", initialUrl)
-                Log.i(TAG, "VirtualDisplay browser started ${WIDTH}x${HEIGHT}")
+                Log.i(TAG, "browser ${WIDTH}x${HEIGHT} dpi=$DPI")
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to start browser panel engine", e)
+                Log.e(TAG, "start failed", e)
                 onState("error", e.message ?: "start failed")
                 stop()
             }
@@ -128,21 +123,12 @@ class BrowserPanelEngine(
     fun stop() {
         running = false
         mainHandler.post {
-            try {
-                presentation?.dismiss()
-            } catch (_: Exception) {
-            }
+            try { presentation?.dismiss() } catch (_: Exception) {}
             presentation = null
             webView = null
-            try {
-                virtualDisplay?.release()
-            } catch (_: Exception) {
-            }
+            try { virtualDisplay?.release() } catch (_: Exception) {}
             virtualDisplay = null
-            try {
-                imageReader?.close()
-            } catch (_: Exception) {
-            }
+            try { imageReader?.close() } catch (_: Exception) {}
             imageReader = null
         }
         renderThread?.quitSafely()
@@ -152,97 +138,124 @@ class BrowserPanelEngine(
     }
 
     fun navigate(url: String) {
-        mainHandler.post { webView?.loadUrl(url) }
+        mainHandler.post {
+            webView?.loadUrl(url)
+            webView?.requestFocus()
+        }
     }
 
-    fun goBack() {
-        mainHandler.post { webView?.let { if (it.canGoBack()) it.goBack() } }
+    fun goBack() { mainHandler.post { webView?.let { if (it.canGoBack()) it.goBack() } } }
+    fun goForward() { mainHandler.post { webView?.let { if (it.canGoForward()) it.goForward() } } }
+    fun reload() { mainHandler.post { webView?.reload() } }
+
+    fun injectPointer(actionName: String, x: Float, y: Float) {
+        val w = webView ?: return
+        val cx = min(WIDTH - 1f, max(0f, x))
+        val cy = min(HEIGHT - 1f, max(0f, y))
+        val action = when (actionName.lowercase()) {
+            "down" -> MotionEvent.ACTION_DOWN
+            "move" -> MotionEvent.ACTION_MOVE
+            "cancel" -> MotionEvent.ACTION_CANCEL
+            else -> MotionEvent.ACTION_UP
+        }
+        mainHandler.post {
+            w.requestFocus()
+            val now = SystemClock.uptimeMillis()
+            when (action) {
+                MotionEvent.ACTION_DOWN -> {
+                    gestureDownTime = now
+                    downX = cx; downY = cy; moved = false
+                    recentMoves.clear()
+                    recentMoves.add(longArrayOf(now, (cx * 1000).toLong(), (cy * 1000).toLong()))
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (gestureDownTime == 0L) gestureDownTime = now
+                    if (kotlin.math.hypot((cx - downX).toDouble(), (cy - downY).toDouble()) > 8.0) moved = true
+                    recentMoves.add(longArrayOf(now, (cx * 1000).toLong(), (cy * 1000).toLong()))
+                    if (recentMoves.size > 12) recentMoves.removeAt(0)
+                }
+            }
+            if (gestureDownTime == 0L) gestureDownTime = now
+            dispatchFinger(w, action, cx, cy, now)
+            lastX = cx; lastY = cy
+            if (action == MotionEvent.ACTION_UP) {
+                if (!moved) clickDomAt(cx, cy) else flingFromHistory(w)
+                gestureDownTime = 0L
+                pointer2Active = false
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                gestureDownTime = 0L
+                pointer2Active = false
+            }
+        }
     }
 
-    fun goForward() {
-        mainHandler.post { webView?.let { if (it.canGoForward()) it.goForward() } }
-    }
-
-    fun reload() {
-        mainHandler.post { webView?.reload() }
-    }
-
-    /** Shared down-time so MOVE/UP continue the same gesture as DOWN. */
-    private var gestureDownTime = 0L
-    private var lastInjectX = WIDTH / 2f
-    private var lastInjectY = HEIGHT / 2f
-    private var scrolling = false
-
-    /**
-     * Inject a touch event. Coordinates are in WebView CSS pixels (0..WIDTH, 0..HEIGHT).
-     * action: MotionEvent.ACTION_* constants.
-     */
-    fun injectPointer(action: Int, x: Float, y: Float) {
+    fun injectPointer2(actionName: String, x: Float, y: Float) {
         val w = webView ?: return
         val cx = min(WIDTH - 1f, max(0f, x))
         val cy = min(HEIGHT - 1f, max(0f, y))
         mainHandler.post {
             val now = SystemClock.uptimeMillis()
-            when (action) {
-                MotionEvent.ACTION_DOWN -> {
-                    gestureDownTime = now
-                    scrolling = false
+            if (gestureDownTime == 0L) gestureDownTime = now
+            val action = when (actionName.lowercase()) {
+                "down" -> {
+                    pointer2Active = true
+                    MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
                 }
-                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (gestureDownTime == 0L) gestureDownTime = now
+                "move" -> MotionEvent.ACTION_MOVE
+                "cancel" -> {
+                    pointer2Active = false
+                    MotionEvent.ACTION_CANCEL
+                }
+                else -> {
+                    pointer2Active = false
+                    MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
                 }
             }
-            val ev = MotionEvent.obtain(gestureDownTime, now, action, cx, cy, 0)
-            try {
-                w.dispatchTouchEvent(ev)
-            } finally {
-                ev.recycle()
+            val count = if (actionName == "up" || actionName == "cancel") 2 else 2
+            val props = Array(2) { i ->
+                MotionEvent.PointerProperties().apply {
+                    id = i
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                }
             }
-            lastInjectX = cx
-            lastInjectY = cy
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                gestureDownTime = 0L
-                scrolling = false
+            val coords = Array(2) { i ->
+                MotionEvent.PointerCoords().apply {
+                    if (i == 0) { this.x = lastX; this.y = lastY } else { this.x = cx; this.y = cy }
+                    pressure = 1f; size = 0.2f
+                }
             }
+            val ev = MotionEvent.obtain(
+                gestureDownTime, now, action, count, props, coords,
+                0, 0, 1f, 1f, 0, 0, 0, 0
+            )
+            try { w.dispatchTouchEvent(ev) } finally { ev.recycle() }
         }
     }
 
     fun injectScroll(dx: Float, dy: Float) {
         val w = webView ?: return
         mainHandler.post {
-            // Prefer continuous drag scroll from last pointer (more compatible with modern sites)
             val now = SystemClock.uptimeMillis()
-            if (!scrolling) {
-                if (gestureDownTime == 0L) gestureDownTime = now
-                val down = MotionEvent.obtain(
-                    gestureDownTime, now, MotionEvent.ACTION_DOWN, lastInjectX, lastInjectY, 0
-                )
-                w.dispatchTouchEvent(down)
-                down.recycle()
-                scrolling = true
+            if (gestureDownTime == 0L) {
+                gestureDownTime = now
+                dispatchFinger(w, MotionEvent.ACTION_DOWN, lastX, lastY, now)
             }
-            lastInjectX = min(WIDTH - 1f, max(0f, lastInjectX + dx))
-            lastInjectY = min(HEIGHT - 1f, max(0f, lastInjectY + dy))
-            val move = MotionEvent.obtain(
-                gestureDownTime, SystemClock.uptimeMillis(),
-                MotionEvent.ACTION_MOVE, lastInjectX, lastInjectY, 0
-            )
-            w.dispatchTouchEvent(move)
-            move.recycle()
-            // Also nudge with scrollBy for nested scrollers
-            try {
-                w.scrollBy(dx.toInt(), dy.toInt())
-            } catch (_: Exception) {
-            }
+            lastX = min(WIDTH - 1f, max(0f, lastX + dx))
+            lastY = min(HEIGHT - 1f, max(0f, lastY + dy))
+            dispatchFinger(w, MotionEvent.ACTION_MOVE, lastX, lastY, now)
+            try { w.scrollBy(dx.toInt(), dy.toInt()) } catch (_: Exception) {}
         }
     }
 
-    fun injectKey(keyCode: Int, down: Boolean) {
+    fun endScrollGesture() {
         val w = webView ?: return
         mainHandler.post {
-            val action = if (down) android.view.KeyEvent.ACTION_DOWN else android.view.KeyEvent.ACTION_UP
-            val ev = android.view.KeyEvent(action, keyCode)
-            w.dispatchKeyEvent(ev)
+            if (gestureDownTime == 0L) return@post
+            val now = SystemClock.uptimeMillis()
+            dispatchFinger(w, MotionEvent.ACTION_UP, lastX, lastY, now)
+            flingFromHistory(w)
+            gestureDownTime = 0L
         }
     }
 
@@ -254,31 +267,87 @@ class BrowserPanelEngine(
                 """
                 (function(t){
                   var el = document.activeElement;
-                  if(!el) return;
-                  if(t === '\b' || t === '\u0008'){
-                    if(el.isContentEditable){
-                      document.execCommand('delete'); return;
-                    }
+                  if(!el || el === document.body || el === document.documentElement){
+                    el = document.querySelector('input[type=search],input[name=q],textarea,[contenteditable=true],input:not([type=hidden]):not([type=submit])');
+                    if(el) try{el.focus();}catch(e){}
+                  }
+                  if(!el) return 'no-el';
+                  if(t === '\\b' || t.charCodeAt(0) === 8){
+                    if(el.isContentEditable){ document.execCommand('delete'); return 'del'; }
                     if('value' in el){
                       var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
                       if(s===e && s>0){ el.value = el.value.slice(0,s-1)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s-1;}catch(err){} }
                       else { el.value = el.value.slice(0,s)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s;}catch(err){} }
                       el.dispatchEvent(new Event('input',{bubbles:true}));
                     }
-                    return;
+                    return 'del';
                   }
-                  if(el.isContentEditable){ document.execCommand('insertText', false, t); return; }
+                  if(el.isContentEditable){ document.execCommand('insertText', false, t); return 'ok'; }
                   if('value' in el){
                     var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
                     el.value = el.value.slice(0,s) + t + el.value.slice(e);
                     try{ el.selectionStart = el.selectionEnd = s + t.length; }catch(err){}
                     el.dispatchEvent(new Event('input',{bubbles:true}));
+                    el.dispatchEvent(new Event('change',{bubbles:true}));
                   }
+                  return 'ok';
                 })($payload);
                 """.trimIndent(),
                 null
             )
         }
+    }
+
+    private fun clickDomAt(x: Float, y: Float) {
+        val w = webView ?: return
+        w.evaluateJavascript(
+            """
+            (function(x,y){
+              var el = document.elementFromPoint(x,y);
+              if(!el) return 'miss';
+              var t = el.closest('input,textarea,button,a,select,[contenteditable],[role=button],[role=option],[role=listitem],li,[tabindex]') || el;
+              try { t.focus(); } catch(e){}
+              try {
+                var o = {bubbles:true,cancelable:true,view:window,clientX:x,clientY:y,pointerId:1,isPrimary:true};
+                t.dispatchEvent(new PointerEvent('pointerdown', o));
+                t.dispatchEvent(new PointerEvent('pointerup', o));
+                t.dispatchEvent(new MouseEvent('mousedown', o));
+                t.dispatchEvent(new MouseEvent('mouseup', o));
+                t.dispatchEvent(new MouseEvent('click', o));
+              } catch(e){ try{ t.click(); }catch(e2){} }
+              return (t.tagName||'')+(t.name?('#'+t.name):'')+(t.type?(':'+t.type):'');
+            })(${x.toInt()},${y.toInt()});
+            """.trimIndent(),
+            null
+        )
+    }
+
+    private fun flingFromHistory(w: WebView) {
+        if (recentMoves.size < 2) return
+        val a = recentMoves[recentMoves.size - 2]
+        val b = recentMoves[recentMoves.size - 1]
+        val dt = (b[0] - a[0]).coerceAtLeast(1L)
+        val vx = ((b[1] - a[1]) / 1000f) / (dt / 1000f)
+        val vy = ((b[2] - a[2]) / 1000f) / (dt / 1000f)
+        try {
+            w.flingScroll((-vx * 0.4f).toInt(), (-vy * 0.4f).toInt())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dispatchFinger(w: WebView, action: Int, x: Float, y: Float, now: Long) {
+        val props = arrayOf(MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply {
+            this.x = x; this.y = y; pressure = 1f; size = 0.25f
+        })
+        val ev = MotionEvent.obtain(
+            gestureDownTime, now, action, 1, props, coords,
+            0, 0, 1f, 1f, 0, 0, 0, 0
+        )
+        try { w.dispatchTouchEvent(ev) } finally { ev.recycle() }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -289,18 +358,25 @@ class BrowserPanelEngine(
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
         s.databaseEnabled = true
+        s.javaScriptCanOpenWindowsAutomatically = true
         s.mediaPlaybackRequiresUserGesture = false
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
-        s.builtInZoomControls = false
+        s.builtInZoomControls = true
         s.displayZoomControls = false
+        s.setSupportZoom(true)
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.userAgentString =
             "Mozilla/5.0 (Linux; Android 12; POCO X3 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        w.isFocusable = true
+        w.isFocusableInTouchMode = true
+        w.isClickable = true
+        w.isLongClickable = true
         w.setBackgroundColor(Color.WHITE)
         w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 onState("url", url ?: "")
+                view?.requestFocus()
             }
         }
         w.webChromeClient = object : WebChromeClient() {
@@ -315,60 +391,44 @@ class BrowserPanelEngine(
         try {
             image = reader.acquireLatestImage() ?: return
             val now = SystemClock.elapsedRealtime()
-            if (now - lastFrameSentAt < MIN_FRAME_INTERVAL_MS) {
-                return
-            }
+            if (now - lastFrameSentAt < MIN_FRAME_INTERVAL_MS) return
             lastFrameSentAt = now
-
             val plane = image.planes[0]
             val buf: ByteBuffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
             val rowPadding = rowStride - pixelStride * WIDTH
-
-            // Copy into reusable bitmap (handle row padding)
             if (rowPadding == 0 && pixelStride == 4) {
                 reusableBitmap.copyPixelsFromBuffer(buf)
             } else {
-                val tmp = Bitmap.createBitmap(
-                    WIDTH + rowPadding / pixelStride,
-                    HEIGHT,
-                    Bitmap.Config.ARGB_8888
-                )
+                val tmp = Bitmap.createBitmap(WIDTH + rowPadding / pixelStride, HEIGHT, Bitmap.Config.ARGB_8888)
                 tmp.copyPixelsFromBuffer(buf)
-                val c = Canvas(reusableBitmap)
-                c.drawBitmap(tmp, 0f, 0f, null)
+                Canvas(reusableBitmap).drawBitmap(tmp, 0f, 0f, null)
                 tmp.recycle()
             }
-
             jpegBuf.reset()
             reusableBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuf)
-            val b64 = Base64.encodeToString(jpegBuf.toByteArray(), Base64.NO_WRAP)
-            onFrameJpegBase64(b64)
+            onFrameJpegBase64(Base64.encodeToString(jpegBuf.toByteArray(), Base64.NO_WRAP))
         } catch (e: Exception) {
             Log.w(TAG, "frame encode failed", e)
         } finally {
-            try {
-                image?.close()
-            } catch (_: Exception) {
-            }
+            try { image?.close() } catch (_: Exception) {}
         }
     }
 
-    /** Presentation hosts the real WebView on the VirtualDisplay. */
-    private class BrowserPresentation(
-        context: Context,
-        display: android.view.Display
-    ) : Presentation(context, display) {
+    private class BrowserPresentation(context: Context, display: android.view.Display) :
+        Presentation(context, display) {
         lateinit var webView: WebView
             private set
 
         @SuppressLint("SetJavaScriptEnabled")
-        override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
+            val root = FrameLayout(context)
             webView = WebView(context)
-            webView.layoutParams = WindowManager.LayoutParams(WIDTH, HEIGHT)
-            setContentView(webView)
+            root.addView(webView, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+            setContentView(root, WindowManager.LayoutParams(WIDTH, HEIGHT))
+            window?.setLayout(WIDTH, HEIGHT)
         }
     }
 }
