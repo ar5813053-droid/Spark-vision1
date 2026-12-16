@@ -510,6 +510,32 @@ class MainActivity : AppCompatActivity() {
         panelEngine?.injectText(text)
     }
 
+    fun setPanelPerfMode(mode: Int) {
+        panelEngine?.setPerfMode(mode)
+    }
+
+    fun panelFrameStats(): String = panelEngine?.frameStats() ?: ""
+
+    fun thermalStatus(): String {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+                when (pm.currentThermalStatus) {
+                    android.os.PowerManager.THERMAL_STATUS_NONE -> "none"
+                    android.os.PowerManager.THERMAL_STATUS_LIGHT -> "light"
+                    android.os.PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+                    android.os.PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+                    android.os.PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+                    android.os.PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+                    android.os.PowerManager.THERMAL_STATUS_SHUTDOWN -> "shutdown"
+                    else -> "unknown"
+                }
+            } else "unsupported"
+        } catch (e: Exception) {
+            "error"
+        }
+    }
+
     private fun pushFrameToJs(b64: String) {
         lastPanelFrameB64 = b64
         // Lightweight tick only — JS pulls the JPEG via SKVisionNative.latestFrame()

@@ -49,9 +49,14 @@ class BrowserPanelEngine(
         const val WIDTH = 1280
         const val HEIGHT = 720
         private const val DPI = 160
-        private const val MIN_FRAME_INTERVAL_MS = 33L
-        private const val JPEG_QUALITY = 60
+        private const val DEFAULT_FRAME_INTERVAL_MS = 33L
+        private const val DEFAULT_JPEG_QUALITY = 60
     }
+
+    @Volatile private var minFrameIntervalMs = DEFAULT_FRAME_INTERVAL_MS
+    @Volatile private var jpegQuality = DEFAULT_JPEG_QUALITY
+    @Volatile private var frameSeq = 0L
+    @Volatile private var droppedStale = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var renderThread: HandlerThread? = null
@@ -147,6 +152,21 @@ class BrowserPanelEngine(
     fun goBack() { mainHandler.post { webView?.let { if (it.canGoBack()) it.goBack() } } }
     fun goForward() { mainHandler.post { webView?.let { if (it.canGoForward()) it.goForward() } } }
     fun reload() { mainHandler.post { webView?.reload() } }
+
+    /**
+     * 0 = quality (~30fps, q70), 1 = balanced (~20fps, q55), 2 = performance (~12fps, q40)
+     */
+    fun setPerfMode(mode: Int) {
+        when (mode) {
+            0 -> { minFrameIntervalMs = 33L; jpegQuality = 70 }
+            2 -> { minFrameIntervalMs = 80L; jpegQuality = 40 }
+            else -> { minFrameIntervalMs = 50L; jpegQuality = 55 }
+        }
+        Log.i(TAG, "perfMode=$mode interval=${minFrameIntervalMs}ms q=$jpegQuality")
+    }
+
+    fun frameStats(): String = "seq=$frameSeq,drop=$droppedStale,q=$jpegQuality,iv=$minFrameIntervalMs"
+
 
     fun injectPointer(actionName: String, x: Float, y: Float) {
         val w = webView ?: return
@@ -391,7 +411,10 @@ class BrowserPanelEngine(
         try {
             image = reader.acquireLatestImage() ?: return
             val now = SystemClock.elapsedRealtime()
-            if (now - lastFrameSentAt < MIN_FRAME_INTERVAL_MS) return
+            if (now - lastFrameSentAt < minFrameIntervalMs) {
+                // Drop stale unread frame — keep only latest
+                return
+            }
             lastFrameSentAt = now
             val plane = image.planes[0]
             val buf: ByteBuffer = plane.buffer
@@ -407,7 +430,8 @@ class BrowserPanelEngine(
                 tmp.recycle()
             }
             jpegBuf.reset()
-            reusableBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuf)
+            reusableBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegBuf)
+            frameSeq++
             onFrameJpegBase64(Base64.encodeToString(jpegBuf.toByteArray(), Base64.NO_WRAP))
         } catch (e: Exception) {
             Log.w(TAG, "frame encode failed", e)

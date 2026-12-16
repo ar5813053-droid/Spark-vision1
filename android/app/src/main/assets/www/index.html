@@ -186,7 +186,52 @@ const $ = s => document.querySelector(s);
 const cam = $('#cam'), env = $('#env'), hc = $('#hands'), fxc = $('#fx');
 const hx = hc.getContext('2d'), ex = env.getContext('2d'), fx = fxc.getContext('2d');
 let W = innerWidth, H = innerHeight;
-const DPR = Math.min(devicePixelRatio || 1, 2);
+let DPR = Math.min(window.devicePixelRatio || 1, 2);
+/* ---- Phase 8 performance profiles ---- */
+const PERF = {
+  mode: 1, /* 0 quality, 1 balanced, 2 performance */
+  hud: false,
+  fps: 0,
+  frameMs: 0,
+  drops: 0,
+  handHz: 0,
+  browserHz: 0,
+  lastHandT: 0,
+  handCount: 0,
+  browserCount: 0,
+  browserT: 0,
+  thermal: '',
+  auto: true
+};
+function applyPerfMode(mode, announce = true){
+  PERF.mode = mode|0;
+  try { localStorage.setItem('skv-perf', String(PERF.mode)); } catch {}
+  const nb = (typeof nativeBridge === 'function') ? nativeBridge() : null;
+  try { if (nb && nb.setPerfMode) nb.setPerfMode(PERF.mode); } catch {}
+  /* DPR / WebGL / tracking rate */
+  if (PERF.mode === 0){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    try { gl.setPixelRatio(DPR); } catch {}
+    HAND_EVERY = 1; HAND_COMPLEXITY = 1;
+  } else if (PERF.mode === 2){
+    DPR = 1;
+    try { gl.setPixelRatio(1); } catch {}
+    HAND_EVERY = 3; HAND_COMPLEXITY = 0;
+  } else {
+    DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+    try { gl.setPixelRatio(DPR); } catch {}
+    HAND_EVERY = 2; HAND_COMPLEXITY = 0;
+  }
+  try { resize(); } catch {}
+  /* HandLandmarker options fixed at create; rate controlled via HAND_EVERY */
+  if (announce){
+    const names = ['Quality', 'Balanced', 'Performance'];
+    toast((names[PERF.mode] || 'Balanced') + ' mode');
+  }
+}
+let HAND_EVERY = 2, HAND_COMPLEXITY = 0, handFrame = 0;
+try { PERF.mode = Math.min(2, Math.max(0, parseInt(localStorage.getItem('skv-perf') || '1', 10))); } catch {}
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 /* ---------- renderers: CSS3D for screens, WebGL for 3D objects ---------- */
@@ -381,14 +426,23 @@ function setPanelTextureMode(on){
   if (on){ front(web); browserFocus = true; bindPanelInput(); }
   else browserFocus = false;
 }
+let panelPaintBusy = false, lastPanelB64 = '';
 function paintPanelFrame(){
   const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+  if (panelPaintBusy){ PERF.drops++; return; }
   let b64 = '';
   try { b64 = nb.latestFrame() || ''; } catch { return; }
-  if (!b64) return;
+  if (!b64 || b64 === lastPanelB64) return;
+  lastPanelB64 = b64;
   const c = panelCanvas(); if (!c) return;
-  const ctx = c.getContext('2d');
-  panelImg.onload = () => { try { ctx.drawImage(panelImg, 0, 0, c.width, c.height); } catch {} };
+  const ctx = c.getContext('2d', { alpha: false });
+  panelPaintBusy = true;
+  panelImg.onload = () => {
+    try { ctx.drawImage(panelImg, 0, 0, c.width, c.height); } catch {}
+    panelPaintBusy = false;
+    PERF.browserCount++;
+  };
+  panelImg.onerror = () => { panelPaintBusy = false; };
   panelImg.src = 'data:image/jpeg;base64,' + b64;
 }
 addEventListener('skvision-frame', () => paintPanelFrame());
@@ -1156,7 +1210,7 @@ document.addEventListener('pointermove', e => { if (drag && touchDrag) dragTo(e.
 document.addEventListener('pointerup', () => { if (touchDrag){ endDrag(); touchDrag = false; } });
 
 /* ---------- hand tracking ---------- */
-let hl = null, res = null, lastT = -1, frames = 0, fps = 0, fpsT = performance.now();
+let hl = null, res = null, lastT = -1, frames = 0, fps = 0, fpsT = performance.now(), rafFrames = 0, lastRaf = performance.now();
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const PALM = [0, 1, 5, 9, 13, 17];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -1177,7 +1231,13 @@ let handsPaused = false;
 function track(now){
   if (handsPaused || !hl || cam.readyState < 2 || cam.currentTime === lastT) return;
   lastT = cam.currentTime;
-  try { res = hl.detectForVideo(cam, now); frames++; } catch {}
+  handFrame = (handFrame + 1) | 0;
+  if (HAND_EVERY > 1 && (handFrame % HAND_EVERY) !== 0) return;
+  try {
+    res = hl.detectForVideo(cam, now);
+    frames++;
+    PERF.handCount++;
+  } catch {}
 }
 
 const cur = {x: 0, y: 0, on: false};
@@ -1482,10 +1542,43 @@ function loop(now){
   if (world === 'space') drawEnv();
   drawFx(dt);
   gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
+  rafFrames++;
+  const dtMs = now - lastRaf; lastRaf = now;
+  PERF.frameMs = PERF.frameMs * 0.9 + dtMs * 0.1;
   if (now - fpsT > 1000){
-    fps = frames; frames = 0; fpsT = now;
+    fps = rafFrames; rafFrames = 0;
+    PERF.fps = fps;
+    PERF.handHz = PERF.handCount; PERF.handCount = 0;
+    PERF.browserHz = PERF.browserCount; PERF.browserCount = 0;
+    fpsT = now;
     $('#dot').classList.toggle('ok', tips.length > 0);
     $('#chipT').textContent = (hl ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    let therm = PERF.thermal || '';
+    try {
+      const nb = typeof nativeBridge === 'function' ? nativeBridge() : null;
+      if (nb && nb.thermalStatus){ therm = nb.thermalStatus(); PERF.thermal = therm; }
+    } catch {}
+    if (PERF.hud){
+      let heap = '', bstats = '';
+      try { if (performance.memory) heap = `jsHeap ${(performance.memory.usedJSHeapSize/1048576).toFixed(1)}MB\n`; } catch {}
+      try {
+        const nb = typeof nativeBridge === 'function' ? nativeBridge() : null;
+        if (nb && nb.browserFrameStats) bstats = nb.browserFrameStats() + '\n';
+      } catch {}
+      $('#perfHud').textContent =
+        `mode ${['Quality','Balanced','Perf'][PERF.mode]}\n` +
+        `fps ${PERF.fps}  frame ${PERF.frameMs.toFixed(1)}ms\n` +
+        `handHz ${PERF.handHz}  browserHz ${PERF.browserHz}\n` +
+        `drops ${PERF.drops}  dpr ${DPR}\n` +
+        heap + bstats + (therm ? `thermal ${therm}\n` : '');
+    }
+    /* auto downshift if sustained low FPS */
+    if (PERF.auto && fps > 0 && fps < 22 && PERF.mode < 2){
+      applyPerfMode(PERF.mode + 1, true);
+    }
+    if (therm === 'severe' || therm === 'critical'){
+      if (PERF.mode < 2) applyPerfMode(2, true);
+    }
   }
   requestAnimationFrame(loop);
 }
@@ -1500,9 +1593,10 @@ async function openCamera(){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     throw new Error('getUserMedia unavailable — use HTTPS in Chrome or Safari');
   }
+  const camIdeal = PERF.mode === 0 ? 1280 : (PERF.mode === 2 ? 640 : 960);
   const tries = [
-    {audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}},
-    {audio: false, video: {facingMode: 'environment', width: {ideal: 1280}, height: {ideal: 720}}},
+    {audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: camIdeal}, height: {ideal: Math.round(camIdeal * 0.75)}}},
+    {audio: false, video: {facingMode: 'environment', width: {ideal: camIdeal}, height: {ideal: Math.round(camIdeal * 0.75)}}},
     {audio: false, video: {facingMode: 'environment'}},
     {audio: false, video: true}
   ];
@@ -1543,7 +1637,7 @@ $('#go').addEventListener('click', async () => {
   try { await loadHands(st); } catch { toast('Hand tracking failed to load. Finger taps still work'); }
   $('#start').remove();
   loadYT('aqz-KE-bpKQ'); loadWeather(); setInterval(loadWeather, 15 * 60 * 1000);
-  layout(); requestAnimationFrame(loop);
+  applyPerfMode(PERF.mode, false); layout(); requestAnimationFrame(loop);
   addEventListener('pagehide', saveLayout);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden){

@@ -100,6 +100,17 @@ class SKVisionBridge(private val host: MainActivity) {
     fun latestFrame(): String = host.latestPanelFrameB64()
 
     @JavascriptInterface
+    fun setPerfMode(mode: Int) {
+        host.runOnUiThread { host.setPanelPerfMode(mode) }
+    }
+
+    @JavascriptInterface
+    fun browserFrameStats(): String = host.panelFrameStats()
+
+    @JavascriptInterface
+    fun thermalStatus(): String = host.thermalStatus()
+
+    @JavascriptInterface
     fun openFullscreenBrowser(url: String?) {
         host.runOnUiThread { host.showNativeBrowser(url ?: "https://www.google.com/") }
     }
