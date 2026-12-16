@@ -19,6 +19,8 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.MotionEvent
+import android.view.View
+import android.view.InputDevice
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -320,26 +322,25 @@ class BrowserPanelEngine(
 
     private fun clickDomAt(x: Float, y: Float) {
         val w = webView ?: return
+        // Secondary assist: focus form fields after a real MotionEvent tap
         w.evaluateJavascript(
             """
             (function(x,y){
               var el = document.elementFromPoint(x,y);
               if(!el) return 'miss';
-              var t = el.closest('input,textarea,button,a,select,[contenteditable],[role=button],[role=option],[role=listitem],li,[tabindex]') || el;
-              try { t.focus(); } catch(e){}
-              try {
-                var o = {bubbles:true,cancelable:true,view:window,clientX:x,clientY:y,pointerId:1,isPrimary:true};
-                t.dispatchEvent(new PointerEvent('pointerdown', o));
-                t.dispatchEvent(new PointerEvent('pointerup', o));
-                t.dispatchEvent(new MouseEvent('mousedown', o));
-                t.dispatchEvent(new MouseEvent('mouseup', o));
-                t.dispatchEvent(new MouseEvent('click', o));
-              } catch(e){ try{ t.click(); }catch(e2){} }
-              return (t.tagName||'')+(t.name?('#'+t.name):'')+(t.type?(':'+t.type):'');
+              var t = el.closest('input,textarea,button,a,select,[contenteditable],[role=button],[role=option],[role=listitem],li,ytm-app,[tabindex]') || el;
+              try { t.scrollIntoView({block:'nearest',inline:'nearest'}); } catch(e){}
+              try { t.focus({preventScroll:true}); } catch(e){ try{t.focus();}catch(e2){} }
+              var tag = (t.tagName||'').toLowerCase();
+              var isField = tag==='input'||tag==='textarea'||!!t.isContentEditable;
+              return (isField?'field:':'hit:')+(t.tagName||'');
             })(${x.toInt()},${y.toInt()});
-            """.trimIndent(),
-            null
-        )
+            """.trimIndent()
+        ) { result ->
+            if (result != null && result.contains("field")) {
+                onState("input-focus", "1")
+            }
+        }
     }
 
     private fun flingFromHistory(w: WebView) {
@@ -365,9 +366,17 @@ class BrowserPanelEngine(
         })
         val ev = MotionEvent.obtain(
             gestureDownTime, now, action, 1, props, coords,
-            0, 0, 1f, 1f, 0, 0, 0, 0
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
-        try { w.dispatchTouchEvent(ev) } finally { ev.recycle() }
+        try {
+            // Deliver to Presentation root first, then WebView — both must see the sequence
+            presentation?.window?.decorView?.dispatchTouchEvent(MotionEvent.obtain(ev))
+            val root = try { presentation?.root } catch (_: Exception) { null }
+            root?.dispatchTouchEvent(MotionEvent.obtain(ev))
+            w.dispatchTouchEvent(ev)
+        } finally {
+            ev.recycle()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -440,19 +449,29 @@ class BrowserPanelEngine(
         }
     }
 
-    private class BrowserPresentation(context: Context, display: android.view.Display) :
-        Presentation(context, display) {
+    private class BrowserPresentation(outer: Context, display: android.view.Display) :
+        Presentation(outer, display) {
         lateinit var webView: WebView
+            private set
+        lateinit var root: FrameLayout
             private set
 
         @SuppressLint("SetJavaScriptEnabled")
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
-            val root = FrameLayout(context)
-            webView = WebView(context)
-            root.addView(webView, FrameLayout.LayoutParams(WIDTH, HEIGHT))
-            setContentView(root, WindowManager.LayoutParams(WIDTH, HEIGHT))
+            // Use Presentation context so WebView is bound to this display
+            val ctx = context
+            root = FrameLayout(ctx)
+            webView = WebView(ctx)
+            webView.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT)
+            root.addView(webView)
+            setContentView(root)
             window?.setLayout(WIDTH, HEIGHT)
+            webView.measure(
+                View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY)
+            )
+            webView.layout(0, 0, WIDTH, HEIGHT)
         }
     }
 }
