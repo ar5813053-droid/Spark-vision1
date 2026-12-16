@@ -53,13 +53,13 @@ object CommandParser {
     }
 
     private fun matchCompound(text: String): ParsedCommand? {
-        val yt = Regex("open\s+youtube(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)").find(text)
+        val yt = Regex("""open\s+youtube(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)""").find(text)
         if (yt != null) {
             val q = yt.groupValues[1].trim()
             val cmd = CommandRegistry.byId("search_youtube")!!
             return ParsedCommand(cmd, mapOf("query" to q))
         }
-        val g = Regex("open\s+google(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)").find(text)
+        val g = Regex("""open\s+google(?:\s+window)?\s+and\s+search(?:\s+for)?\s+(.+)""").find(text)
         if (g != null) {
             val q = g.groupValues[1].trim()
             val cmd = CommandRegistry.byId("search_google")!!
