@@ -167,21 +167,42 @@ class BrowserPanelEngine(
         mainHandler.post { webView?.reload() }
     }
 
+    /** Shared down-time so MOVE/UP continue the same gesture as DOWN. */
+    private var gestureDownTime = 0L
+    private var lastInjectX = WIDTH / 2f
+    private var lastInjectY = HEIGHT / 2f
+    private var scrolling = false
+
     /**
      * Inject a touch event. Coordinates are in WebView CSS pixels (0..WIDTH, 0..HEIGHT).
-     * action: 0 DOWN, 1 UP, 2 MOVE, 3 CANCEL (MotionEvent constants).
+     * action: MotionEvent.ACTION_* constants.
      */
     fun injectPointer(action: Int, x: Float, y: Float) {
         val w = webView ?: return
         val cx = min(WIDTH - 1f, max(0f, x))
         val cy = min(HEIGHT - 1f, max(0f, y))
         mainHandler.post {
-            val t = SystemClock.uptimeMillis()
-            val ev = MotionEvent.obtain(t, t, action, cx, cy, 0)
+            val now = SystemClock.uptimeMillis()
+            when (action) {
+                MotionEvent.ACTION_DOWN -> {
+                    gestureDownTime = now
+                    scrolling = false
+                }
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (gestureDownTime == 0L) gestureDownTime = now
+                }
+            }
+            val ev = MotionEvent.obtain(gestureDownTime, now, action, cx, cy, 0)
             try {
                 w.dispatchTouchEvent(ev)
             } finally {
                 ev.recycle()
+            }
+            lastInjectX = cx
+            lastInjectY = cy
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                gestureDownTime = 0L
+                scrolling = false
             }
         }
     }
@@ -189,21 +210,29 @@ class BrowserPanelEngine(
     fun injectScroll(dx: Float, dy: Float) {
         val w = webView ?: return
         mainHandler.post {
-            // dy > 0 means finger moved down → content scrolls up (negative)
-            w.flingScroll(dx.toInt(), (-dy).toInt())
-            // Also dispatch a small drag for sites that ignore flingScroll
-            val t = SystemClock.uptimeMillis()
-            val x = WIDTH / 2f
-            val y = HEIGHT / 2f
-            val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0)
-            val move = MotionEvent.obtain(t, t + 16, MotionEvent.ACTION_MOVE, x, y + dy, 0)
-            val up = MotionEvent.obtain(t, t + 32, MotionEvent.ACTION_UP, x, y + dy, 0)
-            try {
+            // Prefer continuous drag scroll from last pointer (more compatible with modern sites)
+            val now = SystemClock.uptimeMillis()
+            if (!scrolling) {
+                if (gestureDownTime == 0L) gestureDownTime = now
+                val down = MotionEvent.obtain(
+                    gestureDownTime, now, MotionEvent.ACTION_DOWN, lastInjectX, lastInjectY, 0
+                )
                 w.dispatchTouchEvent(down)
-                w.dispatchTouchEvent(move)
-                w.dispatchTouchEvent(up)
-            } finally {
-                down.recycle(); move.recycle(); up.recycle()
+                down.recycle()
+                scrolling = true
+            }
+            lastInjectX = min(WIDTH - 1f, max(0f, lastInjectX + dx))
+            lastInjectY = min(HEIGHT - 1f, max(0f, lastInjectY + dy))
+            val move = MotionEvent.obtain(
+                gestureDownTime, SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_MOVE, lastInjectX, lastInjectY, 0
+            )
+            w.dispatchTouchEvent(move)
+            move.recycle()
+            // Also nudge with scrollBy for nested scrollers
+            try {
+                w.scrollBy(dx.toInt(), dy.toInt())
+            } catch (_: Exception) {
             }
         }
     }
@@ -220,20 +249,32 @@ class BrowserPanelEngine(
     fun injectText(text: String) {
         val w = webView ?: return
         mainHandler.post {
-            // Best-effort: focus + javascript insert for editable fields
+            val payload = org.json.JSONObject.quote(text)
             w.evaluateJavascript(
                 """
                 (function(t){
                   var el = document.activeElement;
                   if(!el) return;
-                  if(el.isContentEditable){ el.textContent += t; return; }
+                  if(t === '\b' || t === '\u0008'){
+                    if(el.isContentEditable){
+                      document.execCommand('delete'); return;
+                    }
+                    if('value' in el){
+                      var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
+                      if(s===e && s>0){ el.value = el.value.slice(0,s-1)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s-1;}catch(err){} }
+                      else { el.value = el.value.slice(0,s)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s;}catch(err){} }
+                      el.dispatchEvent(new Event('input',{bubbles:true}));
+                    }
+                    return;
+                  }
+                  if(el.isContentEditable){ document.execCommand('insertText', false, t); return; }
                   if('value' in el){
                     var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
                     el.value = el.value.slice(0,s) + t + el.value.slice(e);
-                    try{ el.selectionStart = el.selectionEnd = s + t.length; }catch(e){}
+                    try{ el.selectionStart = el.selectionEnd = s + t.length; }catch(err){}
                     el.dispatchEvent(new Event('input',{bubbles:true}));
                   }
-                })(${org.json.JSONObject.quote(text)});
+                })($payload);
                 """.trimIndent(),
                 null
             )

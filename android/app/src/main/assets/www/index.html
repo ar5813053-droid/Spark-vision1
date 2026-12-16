@@ -77,6 +77,12 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 #ring{position:absolute;left:0;top:0;width:0;height:0;pointer-events:auto;will-change:transform}
 .app{position:absolute;width:58px;height:58px;margin:-29px 0 0 -29px;min-height:0;padding:0;border-radius:50%;font-size:26px;border:2px solid rgba(255,255,255,.3);color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:pop .35s cubic-bezier(.2,1.4,.4,1) both}
 .app span{display:none;position:absolute;top:64px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:600;white-space:nowrap;text-shadow:0 1px 4px #000}
+.app img.logo{width:30px;height:30px;object-fit:contain;pointer-events:none;display:block;margin:0 auto}
+.app{display:flex;align-items:center;justify-content:center;overflow:visible}
+.panel.grabbing{outline-color:var(--acc)}
+.wcanvas{cursor:crosshair;touch-action:none}
+.grab{cursor:grab}
+.held .grab{cursor:grabbing}
 .rclose{width:52px;height:52px;margin:-26px 0 0 -26px;font-size:22px}
 .app.hover{transform:scale(1.18);border-color:#fff;z-index:2}.app.hover span{display:block;font-size:15px;background:rgba(0,0,0,.7);padding:3px 8px;border-radius:8px}
 @keyframes pop{from{transform:scale(0);opacity:0}}
@@ -363,6 +369,8 @@ const nativeBridge = () => {
 };
 const hasNativeBrowser = () => !!nativeBridge();
 let panelTexOn = false, panelImg = new Image(), panelPtrDown = false, lastPtr = null;
+let panelInteract = false; /* true while interacting with page content (not chrome) */
+let browserFocus = false;
 function panelCanvas(){ return q(web, '.wcanvas'); }
 function setPanelTextureMode(on){
   panelTexOn = !!on;
@@ -370,7 +378,8 @@ function setPanelTextureMode(on){
   if (c) c.style.display = on ? 'block' : 'none';
   if (f) f.style.display = on ? 'none' : 'block';
   if (tip) tip.style.display = on ? 'none' : '';
-  if (on) front(web);
+  if (on){ front(web); browserFocus = true; bindPanelInput(); }
+  else browserFocus = false;
 }
 function paintPanelFrame(){
   const nb = nativeBridge(); if (!nb || !panelTexOn) return;
@@ -383,38 +392,79 @@ function paintPanelFrame(){
   panelImg.src = 'data:image/jpeg;base64,' + b64;
 }
 addEventListener('skvision-frame', () => paintPanelFrame());
-function panelNormFromEvent(ev){
-  const c = panelCanvas(); if (!c) return null;
+/* Map screen point → normalized UV on the browser content canvas (handles CSS 3D projection via getBoundingClientRect) */
+function panelNormFromXY(sx, sy){
+  const c = panelCanvas(); if (!c || c.style.display === 'none') return null;
   const r = c.getBoundingClientRect();
   if (!r.width || !r.height) return null;
-  const x = ('clientX' in ev ? ev.clientX : (ev.touches && ev.touches[0] && ev.touches[0].clientX)) - r.left;
-  const y = ('clientY' in ev ? ev.clientY : (ev.touches && ev.touches[0] && ev.touches[0].clientY)) - r.top;
-  return { nx: Math.min(1, Math.max(0, x / r.width)), ny: Math.min(1, Math.max(0, y / r.height)) };
+  const nx = (sx - r.left) / r.width;
+  const ny = (sy - r.top) / r.height;
+  if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;
+  return { nx, ny };
+}
+function panelNormFromEvent(ev){
+  const x = ('clientX' in ev ? ev.clientX : (ev.touches && ev.touches[0] && ev.touches[0].clientX));
+  const y = ('clientY' in ev ? ev.clientY : (ev.touches && ev.touches[0] && ev.touches[0].clientY));
+  if (x == null) return null;
+  return panelNormFromXY(x, y);
+}
+function sendBrowserPointer(action, nx, ny){
+  const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+  try { nb.pointer(action, nx, ny); } catch {}
+}
+function sendBrowserScroll(dx, dy){
+  const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+  try { nb.scroll(dx, dy); } catch {}
 }
 function bindPanelInput(){
   const c = panelCanvas(); if (!c || c._skvBound) return;
   c._skvBound = true;
+  let mode = null; /* 'tap' | 'scroll' */
+  let down = null;
   const send = (action, ev) => {
-    const nb = nativeBridge(); if (!nb || !panelTexOn) return;
     const p = panelNormFromEvent(ev); if (!p) return;
-    try { nb.pointer(action, p.nx, p.ny); } catch {}
+    sendBrowserPointer(action, p.nx, p.ny);
     lastPtr = p;
   };
-  c.addEventListener('pointerdown', e => { panelPtrDown = true; c.setPointerCapture(e.pointerId); send('down', e); e.preventDefault(); });
+  c.addEventListener('pointerdown', e => {
+    if (!panelTexOn) return;
+    panelPtrDown = true; panelInteract = true;
+    c.setPointerCapture(e.pointerId);
+    down = panelNormFromEvent(e); mode = 'tap';
+    send('down', e);
+    e.preventDefault(); e.stopPropagation();
+  });
   c.addEventListener('pointermove', e => {
-    if (!panelPtrDown) return;
+    if (!panelPtrDown || !panelTexOn) return;
     const p = panelNormFromEvent(e);
-    if (p && lastPtr){
-      const dy = (p.ny - lastPtr.ny) * 720, dx = (p.nx - lastPtr.nx) * 1280;
-      if (Math.abs(dy) > 4 || Math.abs(dx) > 4){
-        try { nativeBridge().scroll(dx, dy); } catch {}
+    if (p && down){
+      const dx = (p.nx - down.nx) * 1280;
+      const dy = (p.ny - down.ny) * 720;
+      if (Math.hypot(dx, dy) > 12) mode = 'scroll';
+      if (mode === 'scroll' && lastPtr){
+        const sdx = (p.nx - lastPtr.nx) * 1280;
+        const sdy = (p.ny - lastPtr.ny) * 720;
+        sendBrowserScroll(sdx, sdy);
       }
     }
-    send('move', e); e.preventDefault();
+    send('move', e);
+    e.preventDefault(); e.stopPropagation();
   });
-  c.addEventListener('pointerup', e => { panelPtrDown = false; send('up', e); });
-  c.addEventListener('pointercancel', e => { panelPtrDown = false; send('cancel', e); });
-  /* Hand-tracking pinch on browser panel while native texture is active */
+  c.addEventListener('pointerup', e => {
+    if (!panelTexOn) return;
+    send('up', e);
+    panelPtrDown = false; panelInteract = false; down = null; mode = null;
+    e.preventDefault(); e.stopPropagation();
+  });
+  c.addEventListener('pointercancel', e => {
+    sendBrowserPointer('cancel', 0.5, 0.5);
+    panelPtrDown = false; panelInteract = false;
+  });
+  c.addEventListener('wheel', e => {
+    if (!panelTexOn) return;
+    sendBrowserScroll(e.deltaX, e.deltaY);
+    e.preventDefault();
+  }, { passive: false });
 }
 bindPanelInput();
 
@@ -791,20 +841,63 @@ function drawFx(dt){
 /* ---------- actions (finger tap, point-and-hold, or pinch) ---------- */
 const menu = $('#menu');
 /* palm launcher: open palm -> app ring around your hand */
+/* logo: file under icons/ (web) or assets/icons/ (APK) */
 const APPS = [
-  ['YouTube', '▶', '#ff2d2d', 'ytHere'], ['YT Browse', '▶︎', '#cc0000', 'ytBrowse'], ['Browser', '🌐', '#3d7cff', 'webHere'], ['Spotify', '♫', '#1db954', 'spotify'],
-  ['Maps', '📍', '#34a853', 'maps'], ['Keyboard', '⌨', '#6c7385', 'kb'], ['Draw', '✎', '#ff4f9a', 'draw'],
-  ['Pop game', '🎈', '#ffb020', 'game'], ['3D', '🧊', '#14b8d6', 'obj'], ['Space', '✦', '#6b4cff', 'worldT'],
-  ['Weather', '☀', '#f5a623', 'wxHere'], ['Instagram', '◎', '#d62976', 'ext', 'https://instagram.com'],
-  ['X', '𝕏', '#222', 'ext', 'https://x.com'], ['Stocks', '📈', '#0f9d58', 'stHere'], ['Netflix', 'N', '#e50914', 'ext', 'https://www.netflix.com'], ['Snapshot', '📸', '#ff7a1a', 'snap'], ['PS5', '🎮', '#2f5bd3', 'psHere'], ['Settings', '⚙', '#555b6e', 'menu']
+  ['YouTube', 'youtube', '#ff2d2d', 'ytHere'],
+  ['YT Browse', 'ytbrowse', '#cc0000', 'ytBrowse'],
+  ['Browser', 'browser', '#3d7cff', 'webHere'],
+  ['Google', 'google', '#fff', 'wHome'],
+  ['Spotify', 'spotify', '#1DB954', 'spotify'],
+  ['Maps', 'maps', '#34a853', 'maps'],
+  ['Keyboard', 'keyboard', '#6c7385', 'kb'],
+  ['Draw', 'draw', '#ff4f9a', 'draw'],
+  ['Pop game', 'game', '#ffb020', 'game'],
+  ['3D', 'obj3d', '#14b8d6', 'obj'],
+  ['Space', 'space', '#1a1040', 'worldT'],
+  ['Weather', 'weather', '#38bdf8', 'wxHere'],
+  ['Instagram', 'instagram', '#d62976', 'ext', 'https://instagram.com'],
+  ['TikTok', 'tiktok', '#010101', 'ext', 'https://www.tiktok.com'],
+  ['X', 'x', '#000', 'ext', 'https://x.com'],
+  ['Stocks', 'stocks', '#0f9d58', 'stHere'],
+  ['Netflix', 'netflix', '#000', 'ext', 'https://www.netflix.com'],
+  ['Snapshot', 'snap', '#ff7a1a', 'snap'],
+  ['PS5', 'ps5', '#2f5bd3', 'psHere'],
+  ['Settings', 'settings', '#555b6e', 'menu']
 ];
+const LOGO_DATA = {
+  'browser': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PGNpcmNsZSBjeD0iMjQiIGN5PSIyNCIgcj0iMjAiIGZpbGw9IiM0Mjg1RjQiLz48ZWxsaXBzZSBjeD0iMjQiIGN5PSIyNCIgcng9IjEwIiByeT0iMjAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMi41IiBkPSJNNiAyNGgzNk04IDE2aDMyTTggMzJoMzIiLz48L3N2Zz4=',
+  'draw': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiNmZjRmOWEiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMzIgOGw4IDgtMTggMThIMTRWMjZMMzIgOHptLTE2IDMwaDI0djRIMTZ6Ii8+PC9zdmc+',
+  'game': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiNmZmIwMjAiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjIwIiByPSIxMCIgZmlsbD0iI2ZmNmI2YiIvPjxyZWN0IHg9IjIyIiB5PSIyOCIgd2lkdGg9IjQiIGhlaWdodD0iMTAiIGZpbGw9IiNmZmYiLz48cGF0aCBkPSJNMjAgMzhoOGwyIDRIMTh6IiBmaWxsPSIjZmZmIi8+PC9zdmc+',
+  'google': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PGNpcmNsZSBjeD0iMjQiIGN5PSIyNCIgcj0iMjIiIGZpbGw9IiNmZmYiLz48cGF0aCBmaWxsPSIjNDI4NUY0IiBkPSJNMzkgMjQuMmMwLTEuMi0uMS0yLjMtLjMtMy40SDI0djYuNGg4LjVjLS40IDItMS41IDMuNy0zLjIgNC44djRoNS4xYzMtMi44IDQuNi02LjkgNC42LTExLjh6Ii8+PHBhdGggZmlsbD0iIzM0QTg1MyIgZD0iTTI0IDQwYzQuMyAwIDcuOS0xLjQgMTAuNS0zLjlsLTUuMS00Yy0xLjQgMS0zLjIgMS41LTUuNCAxLjUtNC4yIDAtNy43LTIuOC05LTYuNmgtNS4zdjQuMUMxMi40IDM2LjMgMTcuOCA0MCAyNCA0MHoiLz48cGF0aCBmaWxsPSIjRkJCQzA1IiBkPSJNMTUgMjYuOWMtLjMtMS0uNS0yLS41LTMuMXMuMi0yLjEuNS0zLjF2LTQuMUg5LjdBMTUuOSAxNS45IDAgMCAwIDggMjMuOGMwIDIuNi42IDUgMS43IDcuMmw1LjMtNC4xeiIvPjxwYXRoIGZpbGw9IiNFQTQzMzUiIGQ9Ik0yNCAxNS4zYzIuMyAwIDQuNC44IDYuMSAyLjRsNC41LTQuNUMzMS45IDEwLjUgMjguMyA5IDI0IDljLTYuMiAwLTExLjYgMy43LTEzLjkgOWw1LjMgNC4xYzEuMy0zLjggNC44LTYuOCA4LjYtNi44eiIvPjwvc3ZnPg==',
+  'instagram': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJpZyIgeDE9IjAiIHkxPSI0OCIgeDI9IjQ4IiB5Mj0iMCI+PHN0b3Agc3RvcC1jb2xvcj0iI2Y1ODUyOSIvPjxzdG9wIG9mZnNldD0iLjUiIHN0b3AtY29sb3I9IiNkZDJhN2IiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM1MTViZDQiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNDgiIGhlaWdodD0iNDgiIHJ4PSIxMiIgZmlsbD0idXJsKCNpZykiLz48cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgcng9IjciIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIi8+PGNpcmNsZSBjeD0iMjQiIGN5PSIyNCIgcj0iNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjMiLz48Y2lyY2xlIGN4PSIzMyIgY3k9IjE1IiByPSIyLjIiIGZpbGw9IiNmZmYiLz48L3N2Zz4=',
+  'keyboard': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iMTIiIHdpZHRoPSI0MCIgaGVpZ2h0PSIyNiIgcng9IjQiIGZpbGw9IiM2YzczODUiLz48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSI5IiB5PSIxNyIgd2lkdGg9IjUiIGhlaWdodD0iNCIgcng9IjEiLz48cmVjdCB4PSIxNiIgeT0iMTciIHdpZHRoPSI1IiBoZWlnaHQ9IjQiIHJ4PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjE3IiB3aWR0aD0iNSIgaGVpZ2h0PSI0IiByeD0iMSIvPjxyZWN0IHg9IjMwIiB5PSIxNyIgd2lkdGg9IjUiIGhlaWdodD0iNCIgcng9IjEiLz48cmVjdCB4PSI5IiB5PSIyNCIgd2lkdGg9IjUiIGhlaWdodD0iNCIgcng9IjEiLz48cmVjdCB4PSIxNiIgeT0iMjQiIHdpZHRoPSI1IiBoZWlnaHQ9IjQiIHJ4PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjI0IiB3aWR0aD0iNSIgaGVpZ2h0PSI0IiByeD0iMSIvPjxyZWN0IHg9IjMwIiB5PSIyNCIgd2lkdGg9IjUiIGhlaWdodD0iNCIgcng9IjEiLz48cmVjdCB4PSIxNCIgeT0iMzEiIHdpZHRoPSIyMCIgaGVpZ2h0PSI0IiByeD0iMSIvPjwvZz48L3N2Zz4=',
+  'maps': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHBhdGggZmlsbD0iIzM0QTg1MyIgZD0iTTI0IDRjLTcuMiAwLTEzIDUuOC0xMyAxMyAwIDkuOCAxMyAyNyAxMyAyN3MxMy0xNy4yIDEzLTI3YzAtNy4yLTUuOC0xMy0xMy0xM3oiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjE3IiByPSI1LjUiIGZpbGw9IiNmZmYiLz48L3N2Zz4=',
+  'netflix': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iOCIgZmlsbD0iIzAwMCIvPjxwYXRoIGZpbGw9IiNFNTA5MTQiIGQ9Ik0xNCA4aDdsMTAgMzJoLTd6Ii8+PHBhdGggZmlsbD0iI0IyMDcxMCIgZD0iTTI3IDhoN3YzMmgtN3oiLz48cGF0aCBmaWxsPSIjRTUwOTE0IiBkPSJNMjcgOGg3bC0xMCAzMmgtN3oiLz48L3N2Zz4=',
+  'obj3d': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMxNGI4ZDYiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMjQgOGwxNCA4djE2bC0xNCA4LTE0LThWMTZ6Ii8+PHBhdGggZmlsbD0iIzBlNzQ5MCIgZD0iTTI0IDI0bDE0LTh2MTZsLTE0IDh6Ii8+PHBhdGggZmlsbD0iIzY3ZThmOSIgZD0iTTI0IDI0TDEwIDE2djE2bDE0IDh6Ii8+PC9zdmc+',
+  'ps5': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMyZjViZDMiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMTAgMjhjMC0yIDEtMyAzLTNoOGwyIDRIMTRjLTEgMC0xLjUuNS0xLjUgMS41UzEzIDMyIDE0IDMyaDZjMyAwIDUtMiA1LTVzLTItNS01LTVIMTJ2LTNoOGM1IDAgOSAzLjUgOSA4LjVTMjUgMzYgMjAgMzZoLTdjLTQgMC03LTIuNS03LTYuNXoiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMjggMTZoNGw2IDE2aC00LjJsLTEtM2gtNS42bC0xIDNIMjJsNi0xNnptMS41IDEwaDMuMkwzMSAyMGwtMS41IDZ6Ii8+PC9zdmc+',
+  'settings': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiM1NTViNmUiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMjQgMTRsMi4yIDMuOCA0LjMuNi0zLjEgMy4xLjcgNC4zTDI0IDIzLjUgMTkuOSAyNS44bC43LTQuMy0zLjEtMy4xIDQuMy0uNnoiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjI0IiByPSIxMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjMiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjI0IiByPSI0IiBmaWxsPSIjNTU1YjZlIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0yMiA2aDR2NWgtNHpNMjIgMzdoNHY1aC00ek02IDIyaDV2NEg2ek0zNyAyMmg1djRoLTV6Ii8+PC9zdmc+',
+  'snap': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiNmZjdhMWEiLz48cmVjdCB4PSIxMCIgeT0iMTQiIHdpZHRoPSIyOCIgaGVpZ2h0PSIyMiIgcng9IjQiIGZpbGw9IiNmZmYiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjI1IiByPSI3IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZjdhMWEiIHN0cm9rZS13aWR0aD0iMyIvPjxjaXJjbGUgY3g9IjMzIiBjeT0iMTgiIHI9IjIiIGZpbGw9IiNmZjdhMWEiLz48cmVjdCB4PSIxOCIgeT0iMTEiIHdpZHRoPSIxMiIgaGVpZ2h0PSI1IiByeD0iMS41IiBmaWxsPSIjZmZmIi8+PC9zdmc+',
+  'space': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMxYTEwNDAiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjI0IiByPSI2IiBmaWxsPSIjZjVkNzZlIi8+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMS41IiBmaWxsPSIjZmZmIi8+PGNpcmNsZSBjeD0iMzYiIGN5PSIxNCIgcj0iMSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9IjM4IiBjeT0iMzIiIHI9IjEuNSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9IjEwIiBjeT0iMzQiIHI9IjEiIGZpbGw9IiNmZmYiLz48cGF0aCBmaWxsPSIjNmI0Y2ZmIiBkPSJNMzAgMTBsMiA0IDQgLjUtMyAzIC44IDQuMkwzMCAxOS41IDI2LjIgMjJsLjgtNC4yLTMtMyA0LS41eiIvPjwvc3ZnPg==',
+  'spotify': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PGNpcmNsZSBjeD0iMjQiIGN5PSIyNCIgcj0iMjIiIGZpbGw9IiMxREI5NTQiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiMwMDAiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBkPSJNMTQgMjBjNi0yIDE0LTIgMjAgMU0xMyAyNmM1LjUtMS44IDEzLTEuNSAxOCAxLjVNMTMgMzEuNWM1LTEuNSAxMS0xLjIgMTYgMS4yIi8+PC9zdmc+',
+  'stocks': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMwZjlkNTgiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNMTAgMzJsOC04IDYgNSAxMi0xNCIvPjxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0zMiAxMmg2djZoLTJ2LTIuNUwyOCAyM2wtNi01LTEwIDEwLTItMiAxMi0xMiA2IDUgNi41LTcuNUgzMnoiLz48L3N2Zz4=',
+  'tiktok': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMwMTAxMDEiLz48cGF0aCBmaWxsPSIjMjVGNEVFIiBkPSJNMjggMTB2MTYuNWE2LjUgNi41IDAgMSAxLTQuNS02LjJWMTZhMTAuNSAxMC41IDAgMSAwIDguNSAxMC4zVjE4YzIuMiAxLjYgNC44IDIuNSA3LjUgMi42VjE0Yy0yLjctLjEtNS4zLTEuMy03LjUtMy40VjEweiIvPjxwYXRoIGZpbGw9IiNGRTJDNTUiIGQ9Ik0zMCAxMnYxNi41YTYuNSA2LjUgMCAxIDEtNC41LTYuMlYxOGExMC41IDEwLjUgMCAxIDAgOC41IDEwLjNWMjBjMi4yIDEuNiA0LjggMi41IDcuNSAyLjZ2LTZjLTIuNy0uMS01LjMtMS4zLTcuNS0zLjRWMTJ6Ii8+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTI5IDExdjE2LjVhNi41IDYuNSAwIDEgMS00LjUtNi4yVjE3YTEwLjUgMTAuNSAwIDEgMCA4LjUgMTAuM1YxOWMyLjIgMS42IDQuOCAyLjUgNy41IDIuNnYtNmMtMi43LS4xLTUuMy0xLjMtNy41LTMuNFYxMXoiLz48L3N2Zz4=',
+  'weather': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMzOGJkZjgiLz48Y2lyY2xlIGN4PSIxOCIgY3k9IjE4IiByPSI4IiBmaWxsPSIjZmJiZjI0Ii8+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTI4IDIyYTggOCAwIDAgMSAwIDE2SDE0YTcgNyAwIDAgMSAwLTE0IDkgOSAwIDAgMSAxNC0yeiIvPjwvc3ZnPg==',
+  'wikipedia': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMwMDAiLz48dGV4dCB4PSIyNCIgeT0iMzAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiIGZvbnQtZmFtaWx5PSJHZW9yZ2lhLHNlcmlmIiBmb250LXNpemU9IjIwIiBmb250LXdlaWdodD0iNzAwIj5XPC90ZXh0PjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjUiIGQ9Ik0xNCAzNGgyMCIvPjwvc3ZnPg==',
+  'x': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiMwMDAiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMTIgMTJoNi41bDUuMiA3LjJMMzAuNSAxMkgzNmwtOS4yIDExLjJMMzcgMzZoLTYuNWwtNS44LTgtNi42IDhIMTJsOS44LTExLjh6Ii8+PC9zdmc+',
+  'youtube': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiNGRjAwMDAiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMTkgMTUuNXYxN2wxNS04LjV6Ii8+PC9zdmc+',
+  'ytbrowse': 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTAiIGZpbGw9IiNDQzAwMDAiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMTggMTZ2MTZsMTQtOHoiLz48Y2lyY2xlIGN4PSIzNiIgY3k9IjM0IiByPSI2IiBmaWxsPSIjZmZmIi8+PHBhdGggc3Ryb2tlPSIjQ0MwMDAwIiBzdHJva2Utd2lkdGg9IjIiIGZpbGw9Im5vbmUiIGQ9Ik0zNCAzNGg0TTM2IDMydjQiLz48L3N2Zz4='
+};
+const logoSrc = (id) => LOGO_DATA[id] || LOGO_DATA.browser;
 const ringEl = $('#ring');
-ringEl.innerHTML = APPS.map(([n, ic, c, a, u], i) => {
-  const ang = -Math.PI / 2 + i * Math.PI * 2 / APPS.length, R = 152;
-  return `<button class="app" data-act="${a}" ${u ? `data-u="${u}"` : ''} style="left:${(Math.cos(ang) * R).toFixed(1)}px;top:${(Math.sin(ang) * R).toFixed(1)}px;background:${c};animation-delay:${i * 18}ms">${ic}<span>${n}</span></button>`;
-}).join('') + `<button class="app rclose" data-act="ringClose" style="left:0;top:0;background:rgba(0,0,0,.55)">✕<span>Close</span></button>`;
+function renderRing(){
+  ringEl.innerHTML = APPS.map(([n, logo, c, a, u], i) => {
+    const ang = -Math.PI / 2 + i * Math.PI * 2 / APPS.length, R = 152;
+    return `<button class="app" data-act="${a}" ${u ? `data-u="${u}"` : ''} style="left:${(Math.cos(ang) * R).toFixed(1)}px;top:${(Math.sin(ang) * R).toFixed(1)}px;background:${c};animation-delay:${i * 18}ms"><img class="logo" alt="" src="${logoSrc(logo)}" width="30" height="30"/><span>${n}</span></button>`;
+  }).join('') + `<button class="app rclose" data-act="ringClose" style="left:0;top:0;background:rgba(0,0,0,.55)"><img class="logo" alt="" src="${logoSrc('settings')}" width="22" height="22" style="opacity:.5"/><span>Close</span></button>`;
+}
+renderRing();
 let ringOn = false, ringKeep = 0, ringX = 0, ringY = 0;
-function showRing(x, y){ ringOn = true; ringKeep = 3.5; ringEl.hidden = false; ringX = x; ringY = y; ringAt(x, y, 1); ringEl.innerHTML = ringEl.innerHTML; }
+function showRing(x, y){ ringOn = true; ringKeep = 3.5; ringEl.hidden = false; ringX = x; ringY = y; ringAt(x, y, 1); renderRing(); }
 function hideRing(){ ringOn = false; ringEl.hidden = true; }
 function ringAt(x, y, k = .35){
   const R = 185; x = Math.min(Math.max(x, R), W - R); y = Math.min(Math.max(y, R + 40), H - R - 20);
@@ -883,7 +976,13 @@ const acts = {
   kb: () => front(kb, -.12), wxHere: () => { front(wx); $('#bWx').textContent = 'Hide weather'; },
   worldT: () => setWorld(world === 'room' ? 'space' : 'room'),
   ext: e => { const w = window.open(e.dataset.u, '_blank'); if (!w) toast('Tap that icon with your finger to open it (it leaves SK Vision)'); },
-  key: e => { kText += e.dataset.k; kShow(); }, bksp: () => { kText = kText.slice(0, -1); kShow(); },
+  key: e => {
+    kText += e.dataset.k; kShow();
+    if (browserFocus && panelTexOn && nativeBridge()){ try { nativeBridge().typeText(e.dataset.k); } catch {} }
+  }, bksp: () => {
+    kText = kText.slice(0, -1); kShow();
+    if (browserFocus && panelTexOn && nativeBridge()){ try { nativeBridge().typeText('\b'); } catch {} }
+  },
   kClear: () => { kText = ''; kShow(); }, kClose: () => { kb.element.hidden = true; },
   kGo: () => { if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim()); },
   kYT: () => {
@@ -978,13 +1077,31 @@ function panelAt(x, y){
   return best && best.o;
 }
 let drag = null;  // {kind:'panel'|'obj', o, ...}
+/* Grab chrome (title/grab bar / toolbar) vs interactive content */
+function isPanelChrome(o, x, y){
+  if (!o || !o.element) return false;
+  const el = document.elementFromPoint(x, y);
+  if (!el) return true;
+  if (el.closest && el.closest('.wcanvas, .wf, iframe, .spHost, .castC, .yt')) return false;
+  if (el.closest && el.closest('.grab, .wbar, .bar, .pctl, .wlinks, .clk, .wx')) return true;
+  /* top strip of panel ~ grab */
+  const r = o.element.getBoundingClientRect();
+  if (!r.height) return true;
+  return (y - r.top) < Math.min(56, r.height * 0.18);
+}
 function startDrag(kind, o, x, y){
-  if (kind === 'panel'){ const c = scrOf(o.position); drag = {kind, o, ox: c[0] - x, oy: c[1] - y, span0: 0}; o.element.classList.add('held'); }
-  else { drag = {kind, o, x0: x, y0: y, ry: o.rotation.y, rx: o.rotation.x, span0: 0}; o.userData.spin = false; }
+  if (kind === 'panel'){
+    const c = scrOf(o.position);
+    drag = {kind, o, ox: c[0] - x, oy: c[1] - y, span0: 0, grabX: x, grabY: y};
+    o.element.classList.add('held', 'grabbing');
+  } else {
+    drag = {kind, o, x0: x, y0: y, ry: o.rotation.y, rx: o.rotation.x, span0: 0};
+    o.userData.spin = false;
+  }
 }
 function endDrag(){
   if (!drag) return;
-  if (drag.kind === 'panel') drag.o.element.classList.remove('held'); else setTimeout(((o) => () => o.userData.spin = true)(drag.o), 2500);
+  if (drag.kind === 'panel') drag.o.element.classList.remove('held', 'grabbing'); else setTimeout(((o) => () => o.userData.spin = true)(drag.o), 2500);
   drag = null;
 }
 function dragTo(x, y){
@@ -1057,20 +1174,23 @@ function focusToggle(o){
 }
 function pinchStart(size){
   pinching = true;
+  panelInteract = false;
+  /* 1) UI buttons under cursor */
+  const t = hoverEl || pick(cur.x, cur.y);
+  if (t){ run(t); return; }
+  /* 2) Browser page content — send pointer, do NOT start window drag */
   if (panelTexOn && nativeBridge()){
-    const p = panelAt(cur.x, cur.y);
-    if (p === web){
-      const c = panelCanvas(), r = c && c.getBoundingClientRect();
-      if (r && r.width){
-        const nx = Math.min(1, Math.max(0, (cur.x - r.left) / r.width));
-        const ny = Math.min(1, Math.max(0, (cur.y - r.top) / r.height));
-        try { nativeBridge().pointer('down', nx, ny); } catch {}
+    const hit = panelAt(cur.x, cur.y);
+    if (hit === web && !isPanelChrome(web, cur.x, cur.y)){
+      const uv = panelNormFromXY(cur.x, cur.y);
+      if (uv){
+        panelInteract = true; browserFocus = true;
+        sendBrowserPointer('down', uv.nx, uv.ny);
+        lastPtr = uv;
         return;
       }
     }
   }
-  const t = hoverEl || pick(cur.x, cur.y);        // sticky: use what you were aiming at before fingers closed
-  if (t){ run(t); return; }
   if (mode === 'draw'){
     const p = panelAt(cur.x, cur.y), loc = p && onPanel(p, cur.x, cur.y);
     stroke = loc ? {c: penColor, panel: p, pts: [loc]} : {c: penColor, pts: [penPoint(cur.x, cur.y, size)]};
@@ -1079,13 +1199,22 @@ function pinchStart(size){
   if (mode !== 'ui') return;
   const o = objAt(cur.x, cur.y);
   if (o){ startDrag('obj', o, cur.x, cur.y); return; }
+  /* 3) Panel grab — pinch-and-hold to drag any floating window */
   const p = panelAt(cur.x, cur.y), now = performance.now();
-  if (p && lastPinch.o === p && now - lastPinch.t < 450){ clearTimeout(playTimer); lastPinch = {o: null, t: 0}; focusToggle(p); return; }
-  if (p){ pend = {o: p, x: cur.x, y: cur.y, t: now, video: p === vid}; lastPinch = {o: p, t: now}; }
+  if (p && lastPinch.o === p && now - lastPinch.t < 450){
+    clearTimeout(playTimer); lastPinch = {o: null, t: 0}; focusToggle(p); return;
+  }
+  if (p){
+    /* pending drag: starts after small move or short hold (pinch-and-hold) */
+    pend = {o: p, x: cur.x, y: cur.y, t: now, video: p === vid, content: false};
+    lastPinch = {o: p, t: now};
+  }
 }
 function pinchEnd(){
-  if (panelTexOn && nativeBridge() && panelCanvas()){
-    try { nativeBridge().pointer('up', 0.5, 0.5); } catch {}
+  if (panelInteract && panelTexOn){
+    const uv = lastPtr || {nx: 0.5, ny: 0.5};
+    sendBrowserPointer('up', uv.nx, uv.ny);
+    panelInteract = false;
   }
   pinching = false;
   if (pend && !drag && pend.video && performance.now() - pend.t < 350) playTimer = setTimeout(() => acts.play(), 380);
@@ -1136,16 +1265,17 @@ function handle(dt){
   // pinch (looser than v1 so it catches easier)
   if (!pinching && pd < .33) pinchStart(size);
   else if (pinching && pd > .5) pinchEnd();
-  if (pend && !drag && (dist([cur.x, cur.y], [pend.x, pend.y]) > 18 || performance.now() - pend.t > 250)) startDrag('panel', pend.o, pend.x, pend.y);
-  if (pinching && panelTexOn && nativeBridge()){
-    const p = panelAt(cur.x, cur.y);
-    if (p === web){
-      const c = panelCanvas(), r = c && c.getBoundingClientRect();
-      if (r && r.width){
-        const nx = Math.min(1, Math.max(0, (cur.x - r.left) / r.width));
-        const ny = Math.min(1, Math.max(0, (cur.y - r.top) / r.height));
-        try { nativeBridge().pointer('move', nx, ny); } catch {}
-      }
+  if (pend && !drag && !panelInteract && (dist([cur.x, cur.y], [pend.x, pend.y]) > 14 || performance.now() - pend.t > 180)) startDrag('panel', pend.o, pend.x, pend.y);
+  if (pinching && panelInteract && panelTexOn){
+    const uv = panelNormFromXY(cur.x, cur.y);
+    if (uv && lastPtr){
+      const sdx = (uv.nx - lastPtr.nx) * 1280, sdy = (uv.ny - lastPtr.ny) * 720;
+      if (Math.hypot(sdx, sdy) > 6) sendBrowserScroll(sdx, sdy);
+      sendBrowserPointer('move', uv.nx, uv.ny);
+      lastPtr = uv;
+    } else if (uv){
+      sendBrowserPointer('move', uv.nx, uv.ny);
+      lastPtr = uv;
     }
   }
   if (pinching && stroke){
