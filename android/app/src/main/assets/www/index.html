@@ -1171,7 +1171,8 @@ const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,
 const PALM = [0, 1, 5, 9, 13, 17];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 function toScr(p){
-  const vw = cam.videoWidth, vh = cam.videoHeight, s = Math.max(W / vw, H / vh);
+  const vw = cam.videoWidth || W, vh = cam.videoHeight || H;
+  const s = Math.max(W / vw, H / vh);
   return [p.x * vw * s + (W - vw * s) / 2, p.y * vh * s + (H - vh * s) / 2];
 }
 /* Phase 8.1: low-res inference canvas + adaptive rate (preview stays full-res) */
@@ -1193,7 +1194,7 @@ async function loadHands(st){
       delegate: d
     },
     runningMode: 'VIDEO', numHands: 2,
-    minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5});
+    minHandDetectionConfidence: 0.45, minHandPresenceConfidence: 0.45, minTrackingConfidence: 0.45});
   /* Prefer GPU, fall back to CPU — do not assume GPU is faster on all Adreno drivers */
   try {
     hl = await HandLandmarker.createFromOptions(files, opts('GPU'));
@@ -1206,30 +1207,51 @@ async function loadHands(st){
 }
 let handsPaused = false;
 let handPresent = false, handMoving = false, lastTip = null;
-let trackScheduled = false, trackBusy = false;
+let trackBusy = false;
+let lastInferTs = 0; /* MediaPipe VIDEO mode needs strictly increasing timestamps */
+let lastTrackWall = 0;
 /** Adaptive interval: fewer inferences when idle/absent, full rate when pinching/moving */
 function adaptiveHandEvery(){
   if (pinching || (drag && drag.kind)) return 1;
   if (handMoving) return Math.max(1, HAND_EVERY);
   if (handPresent) return Math.max(HAND_EVERY, 2);
-  return Math.max(HAND_EVERY + 1, 3); /* search mode when no hand */
+  return Math.max(HAND_EVERY + 1, 3);
 }
-function track(now){
-  if (handsPaused || !hl || trackBusy || cam.readyState < 2) return;
-  if (cam.currentTime === lastT) return; /* same camera frame — drop */
+function adaptiveMinIntervalMs(){
   const every = adaptiveHandEvery();
-  handFrame = (handFrame + 1) | 0;
-  if (every > 1 && (handFrame % every) !== 0) return;
-  lastT = cam.currentTime;
-  ensureInfCanvas();
-  const t0 = performance.now();
+  if (every <= 1) return 32;
+  if (every === 2) return 48;
+  return 66;
+}
+/**
+ * Phase 10.1: reliable tracking
+ * - Do NOT gate on cam.currentTime (often stalls on Android WebView)
+ * - Monotonic MediaPipe timestamps
+ * - Prefer video element; fallback canvas downscale
+ * - Run from rAF (scheduleTrack) with busy lock, not only idle callback
+ */
+function track(now){
+  if (handsPaused || !hl || trackBusy) return;
+  if (cam.readyState < 2 || !cam.videoWidth) return;
+  const wall = performance.now();
+  if (wall - lastTrackWall < adaptiveMinIntervalMs()) return;
+  lastTrackWall = wall;
+  trackBusy = true;
+  const t0 = wall;
   try {
-    /* Downscale into fixed buffer — landmarks stay normalized 0..1 */
-    INF.ctx.drawImage(cam, 0, 0, INF.w, INF.h);
+    ensureInfCanvas();
+    let input = cam;
+    try {
+      INF.ctx.drawImage(cam, 0, 0, INF.w, INF.h);
+      input = INF.canvas;
+    } catch (drawErr) {
+      input = cam; /* direct video if canvas draw fails */
+    }
+    lastInferTs = Math.max(lastInferTs + 1, now | 0);
     const t1 = performance.now();
-    const out = hl.detectForVideo(INF.canvas, now);
+    const out = hl.detectForVideo(input, lastInferTs);
     const t2 = performance.now();
-    res = out;
+    if (out) res = out;
     frames++;
     PERF.handCount++;
     PERF.inferMs = PERF.inferMs * 0.85 + (t2 - t1) * 0.15;
@@ -1241,32 +1263,23 @@ function track(now){
       const tip = out.landmarks[0][8];
       if (lastTip){
         const d = Math.hypot(tip.x - lastTip.x, tip.y - lastTip.y);
-        handMoving = d > 0.012;
+        handMoving = d > 0.008;
       }
       lastTip = { x: tip.x, y: tip.y };
     } else {
       lastTip = null; handMoving = false;
     }
   } catch (e) {
-    /* keep last res */
+    /* keep last res; log once */
+    if (!track._err){ track._err = 1; console.warn('hand track', e); }
+  } finally {
+    trackBusy = false;
   }
 }
-/** Run tracking after paint so inference does not delay the current frame's render */
 function scheduleTrack(now){
-  if (trackScheduled || handsPaused || !hl) return;
-  trackScheduled = true;
-  const run = () => {
-    trackScheduled = false;
-    if (trackBusy) return;
-    trackBusy = true;
-    try { track(performance.now()); } finally { trackBusy = false; }
-  };
-  /* Prefer idle callback; fall back to immediate microtask after rAF */
-  if (typeof requestIdleCallback === 'function'){
-    requestIdleCallback(run, { timeout: 24 });
-  } else {
-    setTimeout(run, 0);
-  }
+  if (handsPaused || !hl) return;
+  /* Run tracking in this turn after render work — avoids idle starvation on Android */
+  track(now || performance.now());
 }
 
 const cur = {x: 0, y: 0, on: false};
@@ -1364,7 +1377,7 @@ function handle(dt){
     for (const o of panels) o.element.classList.remove('aim');
     return [];
   }
-  if (showSkel && (PERF.mode < 2 || pinching || handMoving)) hands.forEach(P => drawHand(P, dist(P[0], P[9])));
+  if (showSkel) hands.forEach(P => drawHand(P, dist(P[0], P[9])));
   const P = hands[0], size = dist(P[0], P[9]) || 1, pd = dist(P[4], P[8]) / size;
   const ext = (t, p) => dist(P[0], P[t]) > dist(P[0], P[p]) * 1.12;
   const pointing = ext(8, 6) && !ext(12, 10) && !ext(16, 14) && pd > .42;
@@ -1553,7 +1566,8 @@ let prev = performance.now();
 function loop(now){
   const dt = Math.min(.1, (now - prev) / 1000); prev = now;
   updCam();
-  /* Use last landmarks for gestures this frame; run MediaPipe after render (Phase 8.1) */
+  /* Phase 10.1: track before gestures so pointer stays live; scheduleTrack after render still runs rate-limited */
+  if (hl && !handsPaused) track(now);
   const tips = handle(dt);
   if (touchTip) tips.push(touchTip);
   updGame(dt, tips); animObjects(dt, now / 1000);
