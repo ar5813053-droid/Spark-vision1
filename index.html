@@ -115,16 +115,32 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #go{width:100%;min-height:58px;font-size:19px;background:var(--acc);color:#001018;border:0}
 #st{margin-top:14px;font-size:15px;color:#9fe9ff;min-height:22px}
 
-#sparkBar{pointer-events:auto;position:fixed;left:50%;bottom:max(88px,calc(env(safe-area-inset-bottom)+72px));transform:translateX(-50%);z-index:8;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(420px,92vw)}
-#sparkPill{display:flex;align-items:center;gap:10px;background:rgba(0,0,0,.5);border:1.5px solid rgba(255,255,255,.45);border-radius:999px;padding:8px 14px;min-height:44px}
-#sparkWave{width:72px;height:20px}
-#sparkLbl{font:600 13px/1 system-ui,sans-serif;color:#e8fff8;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#sparkMic{min-width:40px;min-height:40px;border-radius:50%;padding:0;font-size:16px}
-#sparkMic.on{border-color:#5ee0ff;color:#5ee0ff}
-#sparkManual{display:none;width:min(400px,92vw);max-height:42vh;overflow:auto;background:rgba(0,0,0,.72);border:1.5px solid rgba(255,255,255,.45);border-radius:12px;padding:12px;color:#eef6ff;font:13px/1.4 system-ui,sans-serif}
-#sparkManual.open{display:block}
-#sparkManual h3{margin:12px 0 6px;font-size:13px;color:#5ee0ff}
-#sparkManual .sparkClose{float:right;min-height:36px;padding:0 12px}
+/* Phase 10.3: Spark AI as CSS3D floating panels (not fixed 2D HUD) */
+.panel.sparkp{background:transparent;border:none;padding:0;box-shadow:none}
+.panel.sparkp .grab{display:flex}
+.sparkPill{
+  display:flex;align-items:center;gap:8px;
+  background:linear-gradient(135deg,rgba(18,22,40,.82),rgba(40,24,60,.78));
+  border:1.5px solid rgba(120,160,255,.35);
+  border-radius:999px;padding:10px 14px;min-height:52px;
+  box-shadow:0 0 24px rgba(80,120,255,.22), inset 0 1px 0 rgba(255,255,255,.12);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+}
+.sparkBtn{
+  width:44px;height:44px;min-height:44px;border-radius:50%;padding:0;font-size:18px;
+  background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);color:#eef6ff;
+  display:flex;align-items:center;justify-content:center;
+}
+.sparkBtn:active,.sparkBtn.pressed{transform:scale(.92);border-color:#5ee0ff;background:rgba(94,224,255,.18)}
+.sparkBtn.mic.on{border-color:#5ee0ff;color:#5ee0ff;box-shadow:0 0 12px rgba(94,224,255,.45)}
+.sparkBtn.danger{background:rgba(220,40,60,.35);border-color:rgba(255,80,100,.5)}
+#sparkWave{width:64px;height:18px;flex-shrink:0}
+#sparkLbl{font:600 12px/1.1 system-ui,sans-serif;color:#e8fff8;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.panel.manp{background:rgba(10,12,22,.82);border:1.5px solid rgba(120,160,255,.35);border-radius:16px;padding:12px;max-height:420px;overflow:auto;color:#eef6ff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 0 28px rgba(60,100,255,.2)}
+.panel.manp h2{margin:0 0 8px;font-size:16px;color:#5ee0ff}
+.panel.manp h3{margin:12px 0 6px;font-size:13px;color:#9ecbff}
+.panel.manp ul{margin:0;padding-left:18px}
+.panel.manp .sparkClose{float:right;min-height:36px;padding:0 12px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -139,14 +155,6 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
 <div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
-<div id="sparkBar" aria-label="Spark AI">
-      <div id="sparkManual"></div>
-      <div id="sparkPill">
-        <canvas id="sparkWave" width="72" height="20"></canvas>
-        <span id="sparkLbl">Spark AI</span>
-        <button type="button" id="sparkMic" title="Tap to talk">🎤</button>
-      </div>
-    </div>
     <div id="toast"></div>
   <div id="ring" hidden></div>
   <div id="menu" hidden>
@@ -473,12 +481,40 @@ function paintPanelFrame(){
 addEventListener('skvision-frame', () => paintPanelFrame());
 /* Map screen point → normalized UV on the browser content canvas (handles CSS 3D projection via getBoundingClientRect) */
 function panelNormFromXY(sx, sy){
+  /* Prefer projected CSS3D quad (reliable in VR); fall back to canvas DOM rect */
+  const uv3 = panelUVFromProjection(web, sx, sy);
+  if (uv3) return uv3;
   const c = panelCanvas(); if (!c || c.style.display === 'none') return null;
   const r = c.getBoundingClientRect();
   if (!r.width || !r.height) return null;
   const nx = (sx - r.left) / r.width;
   const ny = (sy - r.top) / r.height;
   if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;
+  return { nx, ny };
+}
+/** Map screen point to content UV using panel world→screen corners (Phase 10.3) */
+function panelUVFromProjection(o, sx, sy){
+  if (!o || o.element.hidden) return null;
+  const el = o.element;
+  const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
+  if (!w || !h) return null;
+  const corners = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => {
+    const p = scrOf(o.localToWorld(new THREE.Vector3(a, b, 0)));
+    return [p[0], p[1], p[2]];
+  });
+  if (corners.some(p => p[2] > 1 || !isFinite(p[0]))) return null;
+  if (!inQuad(sx, sy, corners)) return null;
+  const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  if (maxX - minX < 4 || maxY - minY < 4) return null;
+  let nx = (sx - minX) / (maxX - minX);
+  let ny = (sy - minY) / (maxY - minY);
+  /* Exclude title/grab (~12%) and bottom link strip (~10%) for browser content */
+  const topC = 0.12, botC = 0.10;
+  if (ny < topC || ny > 1 - botC) return null;
+  ny = (ny - topC) / (1 - topC - botC);
+  nx = Math.min(1, Math.max(0, nx));
+  ny = Math.min(1, Math.max(0, ny));
   return { nx, ny };
 }
 function panelNormFromEvent(ev){
@@ -669,6 +705,28 @@ const clock = makePanel(`<div class="clk"><b class="t">--:--</b><br><span class=
 const wx = makePanel(`<div class="wx"><div class="wxTop"><b class="wxT">--°</b> <span class="wxI">--</span></div>
   <div class="wxC">Weather</div><div class="sub wxL"></div></div>`, 300, 'wxp');
 
+/* Phase 10.3: Spark AI floating VR control bar + command manual */
+const sparkBar = makePanel(`
+  <div class="grab"></div>
+  <div class="sparkPill" id="sparkPill">
+    <canvas id="sparkWave" width="64" height="18"></canvas>
+    <span id="sparkLbl">Spark AI</span>
+    <button type="button" class="sparkBtn" data-act="snap" title="Screenshot">📷</button>
+    <button type="button" class="sparkBtn" data-act="menu" title="Menu / windows">🪟</button>
+    <button type="button" class="sparkBtn mic" id="sparkMic" data-act="sparkAi" title="Voice">🎤</button>
+    <button type="button" class="sparkBtn" data-act="sparkManual" title="Commands">📖</button>
+    <button type="button" class="sparkBtn" data-act="gameMode" title="Pause hand tracking">⏸</button>
+    <button type="button" class="sparkBtn danger" data-act="sparkHideBar" title="Hide bar">✕</button>
+  </div>`, 420, 'sparkp', 900);
+sparkBar.element.hidden = false;
+
+const sparkMan = makePanel(`
+  <div class="grab"></div>
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Spark AI Manual</b>
+    <button data-act="sparkCloseManual">Close</button></div>
+  <div id="sparkManualBody" style="max-height:340px;overflow:auto;padding:4px 2px"></div>`, 440, 'manp', 1100);
+sparkMan.element.hidden = true;
+
 function tickClock(){
   const d = new Date();
   q(clock, '.t').textContent = d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
@@ -684,6 +742,10 @@ function layout(){
   place(web, f.clone().applyAxisAngle(UP, -0.7), web.userData.dist);
   place(clock, f.clone().applyAxisAngle(UP, 0.6).add(new THREE.Vector3(0, .22, 0)), clock.userData.dist);
   place(wx, f.clone().applyAxisAngle(UP, 0.6).add(new THREE.Vector3(0, -.2, 0)), wx.userData.dist);
+  if (typeof sparkBar !== 'undefined'){
+    const d = f.clone().add(new THREE.Vector3(0, -0.42, 0)).normalize();
+    place(sparkBar, d, sparkBar.userData.dist || 900);
+  }
 }
 function resizeP(o, k){ o.userData.dist = THREE.MathUtils.clamp(o.userData.dist * k, 420, 3000); place(o, o.position.clone(), o.userData.dist); }
 
@@ -1037,7 +1099,7 @@ const acts = {
   psCode: () => { toggleMenu(true); $('#castCode').focus(); },
   castGo: () => { castConnect($('#castCode').value.trim()); },
   psUnmute: () => { if (!psSound()) toast('Connect to your Mac first'); },
-  gameMode: e => { handsPaused = !handsPaused; if (handsPaused) res = null; e.textContent = handsPaused ? '⚡ Game mode: ON' : '⚡ Game mode'; toast(handsPaused ? 'Hand tracking paused for less lag. Use finger taps' : 'Hand tracking back on'); },
+  gameMode: e => { handsPaused = !handsPaused; if (handsPaused) res = null; if (e && e.classList && e.classList.contains('sparkBtn')) e.classList.toggle('pressed', handsPaused); else if (e) e.textContent = handsPaused ? '⚡ Game mode: ON' : '⚡ Game mode'; toast(handsPaused ? 'Hand tracking paused' : 'Hand tracking on'); },
   psClose: () => { ps.element.hidden = true; },
   snap: () => snapshot(), shotClose: () => { $('#shot').hidden = true; },
   sound: () => { if (!ps.element.hidden && psSound()) return toast('PS5 sound on'); ytCmd('unMute'); ytCmd('setVolume', [100]); muted = false; syncBtns(); flatOn(vid); toast('Tap the speaker / unmute icon on the video, then Done'); },
@@ -1321,18 +1383,22 @@ function pinchStart(size){
   panelInteract = false;
   /* 1) UI buttons under cursor */
   const t = hoverEl || pick(cur.x, cur.y);
-  if (t){ run(t); return; }
-  /* 2) Browser page content — send pointer, do NOT start window drag */
+  if (t){
+    if (!pinchStart._lastRun || performance.now() - pinchStart._lastRun > 320){
+      pinchStart._lastRun = performance.now();
+      run(t);
+    }
+    return;
+  }
+  /* 2) Browser page content — UV mapping first (CSS3D-safe), then do NOT window-drag */
   if (panelTexOn && nativeBridge()){
-    const hit = panelAt(cur.x, cur.y);
-    if (hit === web && !isPanelChrome(web, cur.x, cur.y)){
-      const uv = panelNormFromXY(cur.x, cur.y);
-      if (uv){
-        panelInteract = true; browserFocus = true;
-        sendBrowserPointer('down', uv.nx, uv.ny);
-        lastPtr = uv;
-        return;
-      }
+    const uv = panelNormFromXY(cur.x, cur.y);
+    if (uv){
+      panelInteract = true; browserFocus = true;
+      try { front(web); } catch {}
+      sendBrowserPointer('down', uv.nx, uv.ny);
+      lastPtr = uv;
+      return;
     }
   }
   if (mode !== 'ui') return;
@@ -1472,7 +1538,7 @@ function handle(dt){
 /* ---------- remember layout (saved on this phone) ---------- */
 const LKEY = 'skv-layout-v1';
 let keepDraw = false; try { keepDraw = localStorage.getItem('skv-keepdraw') === '1'; } catch {}
-const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps};
+const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan};
 for (const o of panels) if (o !== vid) o.element.insertAdjacentHTML('beforeend', '<div class="pctl"><button data-act="pSmall" aria-label="Smaller">−</button><button data-act="pBig" aria-label="Bigger">+</button></div>');
 let homeYaw = 0;
 const yawOf = v => Math.atan2(-v.x, -v.z);
@@ -1534,7 +1600,7 @@ function flatOff(){
 }
 
 /* ---------- snapshot: room + screens + 3D + drawings in one picture ---------- */
-const PNAME = {vid: '▶ YouTube', info: 'Hand controls', clock: '', wx: '', web: '🌐 Browser', kb: '⌨ Keyboard', stocks: '📈 Stocks', sp: '♫ Spotify', ps: '🎮 PS5'};
+const PNAME = {vid: '▶ YouTube', info: 'Hand controls', clock: '', wx: '', web: '🌐 Browser', kb: '⌨ Keyboard', stocks: '📈 Stocks', sp: '♫ Spotify', ps: '🎮 PS5', sparkBar: 'Spark AI', sparkMan: 'Spark Manual'};
 function snapshot(){
   const c = document.createElement('canvas'); c.width = W * DPR; c.height = H * DPR;
   const x = c.getContext('2d'); x.scale(DPR, DPR);
@@ -1654,17 +1720,23 @@ function sparkWaveDraw(){
 }
 function sparkSetLabel(t){ const el = $('#sparkLbl'); if (el) el.textContent = t || 'Spark AI'; }
 function sparkOpenManual(){
-  const box = $('#sparkManual'); if (!box) return;
+  const box = $('#sparkManualBody'); if (!box) return;
   let body = '';
   try {
     const nb = sparkNative();
     if (nb && nb.sparkManualHtml) body = nb.sparkManualHtml() || '';
   } catch {}
   if (!body) body = '<p>Open the APK build to load the live command list from CommandRegistry.</p>';
-  box.innerHTML = '<button type="button" class="sparkClose" data-act="sparkCloseManual">Close</button><h2 style="margin:0 0 8px;font-size:16px">Spark AI</h2><p style="opacity:.85;margin:0 0 8px">Tap the mic and speak a command. Uses on-device/system speech recognition when available — network may be required depending on your speech service.</p>' + body;
-  box.classList.add('open'); sparkState.manualOpen = true; sparkWaveDraw();
+  box.innerHTML = '<h2>Spark AI</h2><p style="opacity:.85;margin:0 0 8px">Tap the mic on the floating bar and speak a command. Speech services may use the network depending on your device.</p>' + body;
+  sparkMan.element.hidden = false;
+  front(sparkMan, 0.05, 0.25);
+  sparkState.manualOpen = true;
+  sparkWaveDraw();
 }
-function sparkCloseManual(){ const box = $('#sparkManual'); if (box) box.classList.remove('open'); sparkState.manualOpen = false; }
+function sparkCloseManual(){
+  if (sparkMan) sparkMan.element.hidden = true;
+  sparkState.manualOpen = false;
+}
 
 function sparkFocusPanel(o){
   if (!o) return;
@@ -1753,23 +1825,12 @@ addEventListener('spark-ai', (ev) => {
 });
 
 function bindSparkUi(){
-  const mic = $('#sparkMic'), pill = $('#sparkPill');
-  if (!mic || mic._sk) return;
-  mic._sk = true;
-  mic.addEventListener('click', e => {
-    e.stopPropagation();
-    const nb = sparkNative();
-    if (!nb){ toast('Spark AI needs the Android APK'); return; }
-    if (sparkState.mode === 'listening'){ try { nb.sparkStop(); } catch {} }
-    else { try { nb.sparkListen(); } catch {} }
-  });
-  pill && pill.addEventListener('click', e => {
-    if (e.target === mic) return;
-    if (sparkState.manualOpen) sparkCloseManual(); else sparkOpenManual();
-  });
+  /* Buttons use data-act; ensure bar visible after start */
+  try {
+    if (sparkBar && sparkBar.element) sparkBar.element.hidden = false;
+  } catch {}
 }
-addEventListener('DOMContentLoaded', bindSparkUi);
-setTimeout(bindSparkUi, 0);
+setTimeout(bindSparkUi, 50);
 
 // acts
 
