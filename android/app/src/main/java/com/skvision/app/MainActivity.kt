@@ -1,5 +1,7 @@
 package com.skvision.app
 
+import com.skvision.app.ai.SparkAIManager
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -57,6 +59,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Phase 4: live WebView frames into the VR floating panel */
     private var panelEngine: BrowserPanelEngine? = null
+    private var sparkAI: SparkAIManager? = null
     @Volatile private var lastPanelFrameB64: String = ""
 
 
@@ -128,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = s.userAgentString // system Chromium UA
         vrWebView.setBackgroundColor(Color.BLACK)
         vrWebView.addJavascriptInterface(SKVisionBridge(this), "SKVisionNative")
+        sparkAI = SparkAIManager(this, vrWebView)
         vrWebView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 // Camera/mic for the VR experience (MediaDevices)
@@ -560,6 +564,8 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onDestroy() {
+        sparkAI?.shutdown()
+        sparkAI = null
         panelEngine?.stop()
         panelEngine = null
         tabs.forEach {
@@ -570,4 +576,25 @@ class MainActivity : AppCompatActivity() {
         vrWebView.destroy()
         super.onDestroy()
     }
+
+
+    fun sparkListen() {
+        // Permission requested through existing flow if needed
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 9911)
+            return
+        }
+        sparkAI?.startListening()
+    }
+
+    fun sparkStop() {
+        sparkAI?.stopListening()
+    }
+
+    fun sparkManualHtml(): String = sparkAI?.manualHtml() ?: ""
+
+    fun sparkCommandCount(): Int = sparkAI?.commandCount() ?: 0
+
+    fun sparkSttAvailable(): Boolean = sparkAI?.isSttAvailable() == true
+
 }

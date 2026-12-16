@@ -4,7 +4,6 @@ import android.webkit.JavascriptInterface
 
 /**
  * JS ↔ Android bridge exposed as window.SKVisionNative.
- * Panel browser uses VirtualDisplay texture frames + input injection.
  */
 class SKVisionBridge(private val host: MainActivity) {
 
@@ -114,4 +113,23 @@ class SKVisionBridge(private val host: MainActivity) {
     fun openFullscreenBrowser(url: String?) {
         host.runOnUiThread { host.showNativeBrowser(url ?: "https://www.google.com/") }
     }
+
+    @JavascriptInterface
+    fun sparkListen() {
+        host.runOnUiThread { host.sparkListen() }
+    }
+
+    @JavascriptInterface
+    fun sparkStop() {
+        host.runOnUiThread { host.sparkStop() }
+    }
+
+    @JavascriptInterface
+    fun sparkManualHtml(): String = host.sparkManualHtml()
+
+    @JavascriptInterface
+    fun sparkCommandCount(): Int = host.sparkCommandCount()
+
+    @JavascriptInterface
+    fun sparkSttAvailable(): Boolean = host.sparkSttAvailable()
 }

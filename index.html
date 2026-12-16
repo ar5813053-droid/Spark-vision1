@@ -114,6 +114,17 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #start ul{margin:0 0 22px;padding-left:20px;color:#c3cce0}
 #go{width:100%;min-height:58px;font-size:19px;background:var(--acc);color:#001018;border:0}
 #st{margin-top:14px;font-size:15px;color:#9fe9ff;min-height:22px}
+
+#sparkBar{pointer-events:auto;position:fixed;left:50%;bottom:max(88px,calc(env(safe-area-inset-bottom)+72px));transform:translateX(-50%);z-index:8;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(420px,92vw)}
+#sparkPill{display:flex;align-items:center;gap:10px;background:rgba(0,0,0,.5);border:1.5px solid rgba(255,255,255,.45);border-radius:999px;padding:8px 14px;min-height:44px}
+#sparkWave{width:72px;height:20px}
+#sparkLbl{font:600 13px/1 system-ui,sans-serif;color:#e8fff8;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sparkMic{min-width:40px;min-height:40px;border-radius:50%;padding:0;font-size:16px}
+#sparkMic.on{border-color:#5ee0ff;color:#5ee0ff}
+#sparkManual{display:none;width:min(400px,92vw);max-height:42vh;overflow:auto;background:rgba(0,0,0,.72);border:1.5px solid rgba(255,255,255,.45);border-radius:12px;padding:12px;color:#eef6ff;font:13px/1.4 system-ui,sans-serif}
+#sparkManual.open{display:block}
+#sparkManual h3{margin:12px 0 6px;font-size:13px;color:#5ee0ff}
+#sparkManual .sparkClose{float:right;min-height:36px;padding:0 12px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -128,7 +139,15 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
 <div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
-<div id="toast"></div>
+<div id="sparkBar" aria-label="Spark AI">
+      <div id="sparkManual"></div>
+      <div id="sparkPill">
+        <canvas id="sparkWave" width="72" height="20"></canvas>
+        <span id="sparkLbl">Spark AI</span>
+        <button type="button" id="sparkMic" title="Tap to talk">🎤</button>
+      </div>
+    </div>
+    <div id="toast"></div>
   <div id="ring" hidden></div>
   <div id="menu" hidden>
     <h3>Play</h3>
@@ -1585,6 +1604,148 @@ function loop(now){
   scheduleTrack(now);
   requestAnimationFrame(loop);
 }
+
+/* ========== Spark AI voice agent (Phase 10) ========== */
+const sparkState = { mode: 'idle', rms: 0, manualOpen: false };
+function sparkNative(){
+  try { return (typeof SKVisionNative !== 'undefined' && SKVisionNative.sparkListen) ? SKVisionNative : null; } catch { return null; }
+}
+function sparkWaveDraw(){
+  const c = $('#sparkWave'); if (!c) return;
+  const x = c.getContext('2d');
+  const w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  x.strokeStyle = sparkState.mode === 'listening' ? '#5ee0ff' : (sparkState.mode === 'speaking' ? '#9effc3' : 'rgba(255,255,255,.45)');
+  x.lineWidth = 2; x.beginPath();
+  const amp = sparkState.mode === 'idle' ? 0.15 : Math.min(1, 0.2 + sparkState.rms / 10);
+  for (let i = 0; i < w; i++){
+    const y = h / 2 + Math.sin(i * 0.28 + performance.now() * 0.008) * (h * 0.35 * amp);
+    i ? x.lineTo(i, y) : x.moveTo(i, y);
+  }
+  x.stroke();
+  if (sparkState.mode !== 'idle' || sparkState.manualOpen) requestAnimationFrame(sparkWaveDraw);
+}
+function sparkSetLabel(t){ const el = $('#sparkLbl'); if (el) el.textContent = t || 'Spark AI'; }
+function sparkOpenManual(){
+  const box = $('#sparkManual'); if (!box) return;
+  let body = '';
+  try {
+    const nb = sparkNative();
+    if (nb && nb.sparkManualHtml) body = nb.sparkManualHtml() || '';
+  } catch {}
+  if (!body) body = '<p>Open the APK build to load the live command list from CommandRegistry.</p>';
+  box.innerHTML = '<button type="button" class="sparkClose" data-act="sparkCloseManual">Close</button><h2 style="margin:0 0 8px;font-size:16px">Spark AI</h2><p style="opacity:.85;margin:0 0 8px">Tap the mic and speak a command. Uses on-device/system speech recognition when available — network may be required depending on your speech service.</p>' + body;
+  box.classList.add('open'); sparkState.manualOpen = true; sparkWaveDraw();
+}
+function sparkCloseManual(){ const box = $('#sparkManual'); if (box) box.classList.remove('open'); sparkState.manualOpen = false; }
+
+function sparkFocusPanel(o){
+  if (!o) return;
+  front(o);
+  for (const p of panels) p.element.classList.toggle('aim', p === o);
+}
+function sparkResize(o, k){ if (o) resizeP(o, k); }
+function sparkNudge(o, dx, dy){
+  if (!o) return;
+  const f = fwd(), r = new THREE.Vector3().crossVectors(f, UP).normalize();
+  o.position.addScaledVector(r, dx).addScaledVector(UP, dy);
+  o.lookAt(0,0,0);
+}
+function sparkHide(o){ if (o) o.element.hidden = true; }
+function sparkActivePanel(){
+  const aimed = panels.find(p => p.element.classList.contains('aim') && !p.element.hidden);
+  if (aimed) return aimed;
+  return panels.find(p => !p.element.hidden && p === web) || panels.find(p => !p.element.hidden) || web;
+}
+
+addEventListener('spark-ai-command', (ev) => {
+  const d = ev.detail || {};
+  const a = d.action;
+  const active = sparkActivePanel();
+  try {
+    if (a === 'openGoogle'){ openWeb('https://www.google.com/'); sparkFocusPanel(web); }
+    else if (a === 'openBrowser'){ openWeb('https://www.google.com/'); sparkFocusPanel(web); }
+    else if (a === 'openYoutube'){ openWeb('https://m.youtube.com/'); sparkFocusPanel(web); }
+    else if (a === 'openChatgpt'){ openWeb('https://chatgpt.com/'); sparkFocusPanel(web); }
+    else if (a === 'openGithub'){ openWeb('https://github.com/'); sparkFocusPanel(web); }
+    else if (a === 'openSpotify'){ acts.spotify && acts.spotify(); sparkFocusPanel(sp); }
+    else if (a === 'openInstagram'){ openWeb('https://www.instagram.com/'); sparkFocusPanel(web); }
+    else if (a === 'openTiktok'){ openWeb('https://www.tiktok.com/'); sparkFocusPanel(web); }
+    else if (a === 'openStocks'){ acts.stHere && acts.stHere(); }
+    else if (a === 'openWeather'){ acts.wxHere && acts.wxHere(); }
+    else if (a === 'openClock'){ front(clock); }
+    else if (a === 'openKeyboard'){ acts.kb && acts.kb(); }
+    else if (a === 'windowBigger') sparkResize(active, 0.9);
+    else if (a === 'windowSmaller') sparkResize(active, 1.12);
+    else if (a === 'windowMax'){ if (active){ active.userData.dist = 500; place(active, active.position.clone(), 500); } }
+    else if (a === 'windowNormal'){ if (active){ active.userData.dist = 1600; place(active, active.position.clone(), 1600); } }
+    else if (a === 'windowLeft') sparkNudge(active, -120, 0);
+    else if (a === 'windowRight') sparkNudge(active, 120, 0);
+    else if (a === 'windowUp') sparkNudge(active, 0, 100);
+    else if (a === 'windowDown') sparkNudge(active, 0, -100);
+    else if (a === 'windowCenter'){ if (active) place(active, fwd(), active.userData.dist || 1600); }
+    else if (a === 'closeWindow') sparkHide(active);
+    else if (a === 'closeAllWindows'){ panels.forEach(p => { if (p !== info) p.element.hidden = true; }); }
+    else if (a === 'browserBack') acts.wBack && acts.wBack();
+    else if (a === 'browserForward') acts.wFwd && acts.wFwd();
+    else if (a === 'browserReload') acts.wReload && acts.wReload();
+    else if (a === 'browserHome') acts.wHome && acts.wHome();
+    else if (a === 'scrollUp'){ try { nativeBridge() && nativeBridge().scroll(0, -180); } catch {} }
+    else if (a === 'scrollDown'){ try { nativeBridge() && nativeBridge().scroll(0, 180); } catch {} }
+    else if (a === 'scrollTop'){ try { nativeBridge() && nativeBridge().scroll(0, -2000); } catch {} }
+    else if (a === 'scrollBottom'){ try { nativeBridge() && nativeBridge().scroll(0, 2000); } catch {} }
+    else if (a === 'searchGoogle'){ openWeb('https://www.google.com/search?q=' + encodeURIComponent(d.query || '')); sparkFocusPanel(web); }
+    else if (a === 'searchYoutube'){ openWeb('https://m.youtube.com/results?search_query=' + encodeURIComponent(d.query || '')); sparkFocusPanel(web); }
+    else if (a === 'openUrl'){ openWeb(d.url || 'https://www.google.com/'); sparkFocusPanel(web); }
+    else if (a === 'pauseMedia' || a === 'resumeMedia'){ acts.play && acts.play(); }
+    else if (a === 'recenter') acts.recenter && acts.recenter();
+    else if (a === 'resetLayout') acts.resetLayout && acts.resetLayout();
+    else if (a === 'openMenu') toggleMenu(true);
+    else if (a === 'closeMenu') toggleMenu(false);
+    else if (a === 'perfQuality') applyPerfMode(0);
+    else if (a === 'perfBalanced') applyPerfMode(1);
+    else if (a === 'perfPerformance') applyPerfMode(2);
+    else if (a === 'openManual') sparkOpenManual();
+    else if (a === 'stopListening'){ try { sparkNative() && sparkNative().sparkStop(); } catch {} }
+  } catch (e) { console.warn('spark command', e); }
+});
+
+addEventListener('spark-ai', (ev) => {
+  const d = ev.detail || {};
+  if (d.type === 'state'){
+    const [mode, detail] = String(d.text || '').split('|');
+    sparkState.mode = mode || 'idle';
+    sparkSetLabel(detail || mode || 'Spark AI');
+    const mic = $('#sparkMic'); if (mic) mic.classList.toggle('on', mode === 'listening');
+    sparkWaveDraw();
+  } else if (d.type === 'rms'){
+    sparkState.rms = parseFloat(d.text) || 0;
+  } else if (d.type === 'partial'){
+    sparkSetLabel(d.text);
+  }
+});
+
+function bindSparkUi(){
+  const mic = $('#sparkMic'), pill = $('#sparkPill');
+  if (!mic || mic._sk) return;
+  mic._sk = true;
+  mic.addEventListener('click', e => {
+    e.stopPropagation();
+    const nb = sparkNative();
+    if (!nb){ toast('Spark AI needs the Android APK'); return; }
+    if (sparkState.mode === 'listening'){ try { nb.sparkStop(); } catch {} }
+    else { try { nb.sparkListen(); } catch {} }
+  });
+  pill && pill.addEventListener('click', e => {
+    if (e.target === mic) return;
+    if (sparkState.manualOpen) sparkCloseManual(); else sparkOpenManual();
+  });
+}
+addEventListener('DOMContentLoaded', bindSparkUi);
+setTimeout(bindSparkUi, 0);
+
+// acts
+
 /* finger touches also pop balloons */
 let touchTip = null;
 addEventListener('pointerdown', e => { if (mode === 'game') touchTip = [e.clientX, e.clientY]; });
