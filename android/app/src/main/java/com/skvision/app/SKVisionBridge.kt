@@ -145,4 +145,21 @@ class SKVisionBridge(private val host: MainActivity) {
     fun openInputDiagPage() {
         host.runOnUiThread { host.openPanelBrowser("file:///android_asset/www/input-diag.html") }
     }
+
+    @JavascriptInterface
+    fun notificationAccessEnabled(): Boolean = host.notificationAccessEnabled()
+
+    @JavascriptInterface
+    fun openNotificationAccessSettings() {
+        host.runOnUiThread { host.openNotificationAccessSettings() }
+    }
+
+    @JavascriptInterface
+    fun dismissNotification(key: String?) {
+        if (key.isNullOrBlank()) return
+        host.runOnUiThread { host.dismissNotificationKey(key) }
+    }
+
+    @JavascriptInterface
+    fun activeNotifications(): String = host.activeNotificationsJson()
 }

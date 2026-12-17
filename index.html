@@ -141,6 +141,25 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .panel.manp h3{margin:12px 0 6px;font-size:13px;color:#9ecbff}
 .panel.manp ul{margin:0;padding-left:18px}
 .panel.manp .sparkClose{float:right;min-height:36px;padding:0 12px}
+
+/* Phase 11 */
+.panel{position:relative}
+.rz{position:absolute;z-index:6;background:transparent}
+.rz.l,.rz.r{top:12%;bottom:12%;width:18px;cursor:ew-resize}
+.rz.l{left:-6px}.rz.r{right:-6px}
+.rz.t,.rz.b{left:12%;right:12%;height:16px;cursor:ns-resize}
+.rz.t{top:-4px}.rz.b{bottom:-4px}
+.rz:hover,.rz.active{background:rgba(94,224,255,.25)}
+.rotH{position:absolute;top:40%;width:20px;height:20%;z-index:5;background:rgba(255,180,80,.15);border-radius:6px}
+.rotH.l{left:-10px}.rotH.r{right:-10px}
+#notifStack{position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:12;display:flex;flex-direction:column;gap:8px;pointer-events:none;max-width:min(420px,92vw);width:100%}
+.ncard{pointer-events:auto;display:flex;gap:10px;align-items:flex-start;background:rgba(12,14,24,.88);border:1.5px solid rgba(120,160,255,.4);border-radius:14px;padding:10px 12px;color:#eef6ff;box-shadow:0 8px 24px rgba(0,0,0,.35);transition:transform .2s,opacity .2s}
+.ncard img{width:36px;height:36px;border-radius:8px;object-fit:contain;background:#222;flex-shrink:0}
+.ncard .nb{flex:1;min-width:0}
+.ncard .na{font-size:11px;opacity:.75}
+.ncard .nt{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ncard .nm{font-size:12px;opacity:.9;max-height:2.6em;overflow:hidden}
+.ncard.dismissing{opacity:0;transform:translateX(40px)}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -155,6 +174,7 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
 <div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
+    <div id="notifStack" aria-live="polite"></div>
     <div id="toast"></div>
   <div id="ring" hidden></div>
   <div id="menu" hidden>
@@ -314,13 +334,136 @@ function makePanel(html, w, cls, dist){
   el.className = 'panel ' + (cls || ''); el.style.width = w + 'px'; el.innerHTML = html;
   const o = new CSS3DObject(el);
   o.userData.dist = dist || 1600;
-  /* Phase 11 prep (not implemented UI): independent resize + surface type */
   o.userData.panelW = w;
-  o.userData.panelH = null; /* null = auto from content */
-  o.userData.resize = { enabled: false, handles: ['l','r','t','b'], aspectLock: false };
-  o.userData.surface = { type: 'flat', curvature: 0 }; /* curved monitors later */
-  el._obj = o; scene.add(o); panels.push(o); return o;
+  o.userData.panelH = null;
+  o.userData.resize = { enabled: true, handles: ['l','r','t','b'], aspectLock: false, minW: 280, maxW: 1200, minH: 200, maxH: 900 };
+  o.userData.surface = { type: 'flat', curvature: 0 };
+  o.userData.rot = { y: 0, x: 0 };
+  el._obj = o; scene.add(o); panels.push(o);
+  attachPanelChrome(o);
+  return o;
 }
+function attachPanelChrome(o){
+  const el = o.element;
+  if (el.querySelector('.rz')) return;
+  for (const e of ['l','r','t','b']){
+    const h = document.createElement('div');
+    h.className = 'rz ' + e;
+    h.dataset.edge = e;
+    h.dataset.act = 'panelResize';
+    h._obj = o;
+    el.appendChild(h);
+  }
+  for (const side of ['l','r']){
+    const h = document.createElement('div');
+    h.className = 'rotH ' + side;
+    h.dataset.side = side;
+    h.dataset.act = 'panelRotEdge';
+    h._obj = o;
+    el.appendChild(h);
+  }
+}
+function setPanelSize(o, w, h){
+  const r = o.userData.resize || {};
+  const nw = Math.min(r.maxW || 1200, Math.max(r.minW || 280, w|0));
+  let nh = h;
+  if (nh != null) nh = Math.min(r.maxH || 900, Math.max(r.minH || 200, nh|0));
+  o.userData.panelW = nw;
+  o.element.style.width = nw + 'px';
+  if (nh != null){
+    o.userData.panelH = nh;
+    o.element.style.height = nh + 'px';
+    const box = o.element.querySelector('.wbox, .scr');
+    if (box) box.style.height = Math.max(120, nh - 100) + 'px';
+  }
+  updateCurveMesh(o);
+}
+function rotatePanel(o, dy, dx){
+  if (!o) return;
+  o.userData.rot = o.userData.rot || { y: 0, x: 0 };
+  o.userData.rot.y = Math.max(-1.2, Math.min(1.2, o.userData.rot.y + dy));
+  o.userData.rot.x = Math.max(-0.7, Math.min(0.7, o.userData.rot.x + (dx || 0)));
+  o.rotation.y = o.userData.rot.y;
+  o.rotation.x = o.userData.rot.x;
+  updateCurveMesh(o);
+}
+function resetPanelRot(o){
+  if (!o) return;
+  o.userData.rot = { y: 0, x: 0 };
+  o.rotation.y = 0; o.rotation.x = 0;
+  updateCurveMesh(o);
+}
+/* Curved monitor: WebGL mesh with canvas texture; CSS3D remains for chrome when flat */
+function bendPlaneGeometry(geo, curvature, width){
+  const pos = geo.attributes.position;
+  const k = Math.max(0, Math.min(1.2, curvature || 0));
+  if (k < 0.02) return;
+  const R = (width / k) * 0.55;
+  for (let i = 0; i < pos.count; i++){
+    const x = pos.getX(i), y = pos.getY(i);
+    const theta = x / R;
+    pos.setXYZ(i, Math.sin(theta) * R, y, (Math.cos(theta) - 1) * R);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+function updateCurveMesh(o){
+  if (!o || !o.userData) return;
+  const surf = o.userData.surface || { type: 'flat', curvature: 0 };
+  const curved = surf.type === 'curved' && (surf.curvature || 0) > 0.02;
+  let mesh = o.userData.curveMesh;
+  if (!curved){
+    if (mesh){ mesh.visible = false; }
+    if (o.element) o.element.style.opacity = '';
+    return;
+  }
+  const w = o.userData.panelW || o.element.offsetWidth || 720;
+  const h = o.userData.panelH || o.element.offsetHeight || 480;
+  const worldW = w * 0.4, worldH = h * 0.4;
+  if (!mesh){
+    const geo = new THREE.PlaneGeometry(1, 1, 32, 16);
+    const canvas = (o === web && panelCanvas()) || document.createElement('canvas');
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace || undefined;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: false });
+    mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.panel = o;
+    glScene.add(mesh);
+    o.userData.curveMesh = mesh;
+    o.userData.curveTex = tex;
+  }
+  mesh.visible = true;
+  mesh.scale.set(worldW, worldH, 1);
+  mesh.position.copy(o.position);
+  mesh.quaternion.copy(o.quaternion);
+  const geo = new THREE.PlaneGeometry(1, 1, 32, 16);
+  bendPlaneGeometry(geo, surf.curvature, 1);
+  mesh.geometry.dispose();
+  mesh.geometry = geo;
+  if (o.userData.curveTex && o === web && panelCanvas()){
+    o.userData.curveTex.image = panelCanvas();
+    o.userData.curveTex.needsUpdate = true;
+  }
+  /* Soften CSS3D face to reduce double-image; chrome still useful for buttons */
+  if (o.element) o.element.style.opacity = '0.15';
+}
+function setSurfaceMode(o, type, curvature){
+  o.userData.surface = { type: type || 'flat', curvature: curvature != null ? curvature : (type === 'curved' ? 0.55 : 0) };
+  updateCurveMesh(o);
+  toast(type === 'curved' ? 'Curved monitor' : 'Flat monitor');
+}
+function panelContentUVCurved(o, sx, sy){
+  const mesh = o.userData && o.userData.curveMesh;
+  if (!mesh || !mesh.visible) return null;
+  raycaster.setFromCamera(new THREE.Vector2(sx / W * 2 - 1, -(sy / H) * 2 + 1), camera);
+  const hits = raycaster.intersectObject(mesh, false);
+  if (!hits.length) return null;
+  const uv = hits[0].uv;
+  if (!uv) return null;
+  return { nx: uv.x, ny: 1 - uv.y, _px: Math.round(uv.x * 1280), _py: Math.round((1 - uv.y) * 720) };
+}
+const raycaster = new THREE.Raycaster();
+
 const q = (o, s) => o.element.querySelector(s);
 const vid = makePanel(`
   <div class="scr"><iframe class="yt" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
@@ -338,6 +481,10 @@ const info = makePanel(`
   <p><b>Open palm, hold still</b> for the menu</p>`, 400, 'info');
 const web = makePanel(`
   <div class="wbar"><button data-act="wBack" title="Back">◀</button><button data-act="wFwd" title="Forward">▶</button><button data-act="wReload" title="Reload">↻</button><button data-act="wHome" title="Home">⌂</button>
+    <button data-act="rotL" data-p="web" title="Rotate left">↺</button><button data-act="rotR" data-p="web" title="Rotate right">↻</button>
+    <button data-act="tiltU" data-p="web" title="Tilt up">↥</button><button data-act="tiltD" data-p="web" title="Tilt down">↧</button>
+    <button data-act="rotReset" data-p="web" title="Reset rotation">⟲</button>
+    <button data-act="curveToggle" data-p="web" title="Flat/Curved">⌒</button>
     <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button data-act="wClose">Close</button></div>
   <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#111;touch-action:none;pointer-events:auto"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
   <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
@@ -456,6 +603,10 @@ const hasNativeBrowser = () => !!nativeBridge();
 let panelTexOn = false, panelImg = new Image(), panelPtrDown = false, lastPtr = null;
 let panelInteract = false; /* true while interacting with page content (not chrome) */
 const panelGesture = { dragAcc: 0, scrolling: false, downUv: null };
+/* Phase 11 gesture priority: interact > resize > rotate > drag-window */
+let gestureMode = null; /* null | 'resize' | 'rotate' | 'drag' | 'interact' */
+let resizeState = null; /* { o, edge, startX, startY, w0, h0 } */
+let rotState = null;
 let browserFocus = false;
 function panelCanvas(){ return q(web, '.wcanvas'); }
 function setPanelTextureMode(on){
@@ -493,6 +644,8 @@ function paintPanelFrame(){
     try { ctx.drawImage(panelImg, 0, 0, c.width, c.height); } catch {}
     panelPaintBusy = false;
     PERF.browserCount++;
+    if (web.userData && web.userData.curveTex){ web.userData.curveTex.needsUpdate = true; }
+    if (web.userData && web.userData.surface && web.userData.surface.type === 'curved') updateCurveMesh(web);
   };
   panelImg.onerror = () => { panelPaintBusy = false; };
   panelImg.src = 'data:image/jpeg;base64,' + b64;
@@ -568,6 +721,10 @@ function panelContentRectLocal(o){
 }
 function panelContentUV(o, sx, sy){
   if (!o || o.element.hidden) return null;
+  if (o.userData && o.userData.surface && o.userData.surface.type === 'curved'){
+    const cuv = panelContentUVCurved(o, sx, sy);
+    if (cuv) return cuv;
+  }
   const loc = panelRayHitLocal(o, sx, sy);
   if (!loc) return null;
   const R = panelContentRectLocal(o);
@@ -1253,6 +1410,36 @@ const acts = {
   keepDraw: e => { keepDraw = !keepDraw; try { localStorage.setItem('skv-keepdraw', keepDraw ? '1' : ''); } catch {} e.textContent = 'Keep drawings: ' + (keepDraw ? 'On' : 'Off'); },
   penMode: e => { penLine = !penLine; e.textContent = penLine ? '／ Line' : '✎ Free'; toast(penLine ? 'Line: pinch at start, move, let go at end' : 'Free drawing'); },
   undo: () => strokes.pop(), clearDraw: () => { strokes.length = 0; toast('Drawings cleared'); },
+  rotL: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, 0.12, 0); },
+  rotR: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, -0.12, 0); },
+  tiltU: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, 0, -0.08); },
+  tiltD: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, 0, 0.08); },
+  rotReset: e => { const o = NAMED[e.dataset.p] || web; resetPanelRot(o); toast('Rotation reset'); },
+  curveToggle: e => {
+    const o = NAMED[e.dataset.p] || web;
+    const s = o.userData.surface || { type: 'flat' };
+    if (s.type === 'curved') setSurfaceMode(o, 'flat', 0);
+    else setSurfaceMode(o, 'curved', 0.55);
+  },
+  curveMore: e => { const o = NAMED[e.dataset.p] || web; const c = Math.min(1.1, (o.userData.surface.curvature||0.55)+0.1); setSurfaceMode(o, 'curved', c); },
+  curveLess: e => { const o = NAMED[e.dataset.p] || web; const c = Math.max(0.15, (o.userData.surface.curvature||0.55)-0.1); setSurfaceMode(o, 'curved', c); },
+  panelResize: () => {},
+  panelRotEdge: () => {},
+  notifSettings: () => {
+    const nb = nativeBridge();
+    if (!nb || !nb.openNotificationAccessSettings){ toast('Notification access needs the APK'); return; }
+    try { nb.openNotificationAccessSettings(); } catch {}
+    toast('Enable Spark Vision in Notification access');
+  },
+  notifToggle: () => {
+    NOTIF.enabled = !NOTIF.enabled;
+    try { localStorage.setItem('skv-notif', NOTIF.enabled ? '1' : '0'); } catch {}
+    toast(NOTIF.enabled ? 'Notifications on' : 'Notifications off');
+  },
+  notifDnd: () => {
+    NOTIF.dnd = !NOTIF.dnd;
+    toast(NOTIF.dnd ? 'Do Not Disturb on' : 'Do Not Disturb off');
+  },
   exitMode: () => setMode('ui'),
   sparkAi: () => {
     const nb = sparkNative();
@@ -1549,6 +1736,19 @@ function pinchStart(size){
   panelInteract = false;
   /* 1) UI buttons under cursor */
   const t = hoverEl || pick(cur.x, cur.y);
+  if (t && t.dataset.act === 'panelResize' && t._obj){
+    const o = t._obj;
+    resizeState = { o, edge: t.dataset.edge, x0: cur.x, y0: cur.y, w0: o.userData.panelW || o.element.offsetWidth, h0: o.userData.panelH || o.element.offsetHeight };
+    gestureMode = 'resize';
+    pinching = true;
+    return;
+  }
+  if (t && t.dataset.act === 'panelRotEdge' && t._obj){
+    rotState = { o: t._obj, side: t.dataset.side, x0: cur.x, y0: cur.y, ry: (t._obj.userData.rot||{}).y||0, rx: (t._obj.userData.rot||{}).x||0 };
+    gestureMode = 'rotate';
+    pinching = true;
+    return;
+  }
   if (t){
     if (!pinchStart._lastRun || performance.now() - pinchStart._lastRun > 320){
       pinchStart._lastRun = performance.now();
@@ -1592,6 +1792,9 @@ function pinchStart(size){
   }
 }
 function pinchEnd(){
+  if (gestureMode === 'resize' || gestureMode === 'rotate'){
+    gestureMode = null; resizeState = null; rotState = null; pinching = false; return;
+  }
   if (panelInteract && panelTexOn){
     const scrolling = panelGesture.scrolling || panelGesture.dragAcc > 12;
     let uv = panelNormFromXY(cur.x, cur.y) || lastPtr;
@@ -1654,6 +1857,22 @@ function handle(dt){
   if (!pinching && pd < .33) pinchStart(size);
   else if (pinching && pd > .5) pinchEnd();
   if (pend && !drag && !panelInteract && (dist([cur.x, cur.y], [pend.x, pend.y]) > 14 || performance.now() - pend.t > 180)) startDrag('panel', pend.o, pend.x, pend.y);
+  if (gestureMode === 'resize' && resizeState && pinching){
+    const st = resizeState, dx = cur.x - st.x0, dy = cur.y - st.y0;
+    let nw = st.w0, nh = st.h0;
+    if (st.edge === 'r') nw = st.w0 + dx * 1.2;
+    if (st.edge === 'l') nw = st.w0 - dx * 1.2;
+    if (st.edge === 'b') nh = st.h0 + dy * 1.2;
+    if (st.edge === 't') nh = st.h0 - dy * 1.2;
+    setPanelSize(st.o, nw, nh);
+  }
+  if (gestureMode === 'rotate' && rotState && pinching){
+    const st = rotState, dx = (cur.x - st.x0) * 0.004, dy = (cur.y - st.y0) * 0.003;
+    st.o.userData.rot = { y: st.ry - dx, x: st.rx - dy };
+    st.o.rotation.y = st.o.userData.rot.y;
+    st.o.rotation.x = Math.max(-0.7, Math.min(0.7, st.o.userData.rot.x));
+    updateCurveMesh(st.o);
+  }
   if (pinching && panelInteract && panelTexOn){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv && lastPtr){
@@ -1831,6 +2050,80 @@ function snapshot(){
   };
 }
 
+
+/* ---------- Phase 11 notifications (local only) ---------- */
+const NOTIF = {
+  enabled: true,
+  dnd: false,
+  autoMs: 8000,
+  cards: new Map(),
+  max: 5
+};
+try { NOTIF.enabled = localStorage.getItem('skv-notif') !== '0'; } catch {}
+function notifStack(){ return document.getElementById('notifStack'); }
+function showNotifCard(data){
+  if (!NOTIF.enabled || NOTIF.dnd) return;
+  const key = data.key || (data.pkg + ':' + data.id);
+  if (NOTIF.cards.has(key)){
+    const old = NOTIF.cards.get(key);
+    old.el.querySelector('.nt').textContent = data.title || '';
+    old.el.querySelector('.nm').textContent = data.text || '';
+    clearTimeout(old.timer);
+    old.timer = setTimeout(() => dismissNotifCard(key, false), NOTIF.autoMs);
+    return;
+  }
+  while (NOTIF.cards.size >= NOTIF.max){
+    const first = NOTIF.cards.keys().next().value;
+    dismissNotifCard(first, false);
+  }
+  const el = document.createElement('div');
+  el.className = 'ncard';
+  el.dataset.key = key;
+  const img = data.icon ? `<img alt="" src="data:image/png;base64,${data.icon}"/>` : `<img alt=""/>`;
+  el.innerHTML = `${img}<div class="nb"><div class="na">${escapeHtml(data.app||data.pkg||'')}</div><div class="nt">${escapeHtml(data.title||'')}</div><div class="nm">${escapeHtml(data.text||'')}</div></div>`;
+  let sx = 0, sy = 0, tracking = false;
+  el.addEventListener('pointerdown', e => { tracking = true; sx = e.clientX; sy = e.clientY; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerup', e => {
+    if (!tracking) return; tracking = false;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.hypot(dx, dy) > 48) dismissNotifCard(key, true);
+  });
+  notifStack()?.appendChild(el);
+  const timer = setTimeout(() => dismissNotifCard(key, false), NOTIF.autoMs);
+  NOTIF.cards.set(key, { el, timer, data });
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function dismissNotifCard(key, systemDismiss){
+  const rec = NOTIF.cards.get(key);
+  if (!rec) return;
+  clearTimeout(rec.timer);
+  rec.el.classList.add('dismissing');
+  setTimeout(() => rec.el.remove(), 220);
+  NOTIF.cards.delete(key);
+  if (systemDismiss){
+    const nb = nativeBridge();
+    try { if (nb && nb.dismissNotification) nb.dismissNotification(key); } catch {}
+  }
+}
+function handleNotifNative(detail){
+  const ev = detail.event;
+  if (ev === 'nl-posted'){
+    try {
+      const data = JSON.parse(detail.payload || detail.url || '{}');
+      showNotifCard(data);
+    } catch {}
+  } else if (ev === 'nl-removed'){
+    try {
+      const data = JSON.parse(detail.payload || detail.url || '{}');
+      if (data.key) dismissNotifCard(data.key, false);
+    } catch {}
+  }
+}
+addEventListener('skvision-native', (ev) => {
+  const d = ev.detail || {};
+  if (d.event && String(d.event).startsWith('nl-')) handleNotifNative(d);
+});
+
 /* ---------- main loop ---------- */
 let prev = performance.now();
 function loop(now){
@@ -1847,6 +2140,8 @@ function loop(now){
     const o = panels[i];
     const vis = o.element && !o.element.hidden;
     if (o.visible !== vis) o.visible = vis;
+    if (o.userData && o.userData.surface && o.userData.surface.type === 'curved' && vis)
+      updateCurveMesh(o);
   }
   gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
   rafFrames++;

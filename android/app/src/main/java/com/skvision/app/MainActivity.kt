@@ -448,7 +448,21 @@ class MainActivity : AppCompatActivity() {
         currentWebView()?.onPause()
     }
 
+    private fun wireNotificationSink() {
+        SkNotificationListener.eventSink = { event, detail ->
+            runOnUiThread {
+                val b64 = Base64.encodeToString(detail.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                vrWebView.evaluateJavascript(
+                    "(function(){try{var p=atob('$b64');window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'$event',payload:p}}));}catch(e){}})();",
+                    null
+                )
+            }
+        }
+    }
+
     override fun onResume() {
+        wireNotificationSink()
+
         super.onResume()
         vrWebView.onResume()
         currentWebView()?.onResume()
@@ -603,4 +617,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun inputDiagSnapshot(): String = panelEngine?.inputDiagSnapshot() ?: "engine=null"
+
+    fun notificationAccessEnabled(): Boolean = SkNotificationListener.isEnabled(this)
+
+    fun openNotificationAccessSettings() {
+        SkNotificationListener.openSettings(this)
+    }
+
+    fun dismissNotificationKey(key: String) {
+        SkNotificationListener.instance?.dismissKey(key)
+    }
+
+    fun activeNotificationsJson(): String =
+        SkNotificationListener.instance?.activeJson() ?: "[]"
 }
