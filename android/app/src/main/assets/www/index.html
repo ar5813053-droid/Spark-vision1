@@ -448,6 +448,7 @@ const nativeBridge = () => {
 const hasNativeBrowser = () => !!nativeBridge();
 let panelTexOn = false, panelImg = new Image(), panelPtrDown = false, lastPtr = null;
 let panelInteract = false; /* true while interacting with page content (not chrome) */
+const panelGesture = { dragAcc: 0, scrolling: false, downUv: null };
 let browserFocus = false;
 function panelCanvas(){ return q(web, '.wcanvas'); }
 function setPanelTextureMode(on){
@@ -480,49 +481,93 @@ function paintPanelFrame(){
 }
 addEventListener('skvision-frame', () => paintPanelFrame());
 /* Map screen point → normalized UV on the browser content canvas (handles CSS 3D projection via getBoundingClientRect) */
+/**
+ * Phase 10.3.3 — authoritative panel content UV via ray–plane intersection.
+ * Root cause of click offset: getBoundingClientRect AABB under CSS3D perspective
+ * and fixed 14%/12% chrome insets do not match the true content face.
+ * Path: screen (sx,sy) → ray → panel plane → local XY → content rectangle → UV [0,1].
+ */
 function panelNormFromXY(sx, sy){
-  /* Prefer projected CSS3D quad (reliable in VR); fall back to canvas DOM rect */
-  const uv3 = panelUVFromProjection(web, sx, sy);
-  if (uv3) return uv3;
-  const c = panelCanvas(); if (!c || c.style.display === 'none') return null;
-  const r = c.getBoundingClientRect();
-  if (!r.width || !r.height) return null;
-  const nx = (sx - r.left) / r.width;
-  const ny = (sy - r.top) / r.height;
-  if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;
-  return { nx, ny };
+  return panelContentUV(web, sx, sy);
 }
-/** Map screen point to WebView content UV via projected panel/content region (Phase 10.3.1) */
-function panelUVFromProjection(o, sx, sy){
+function panelRayHitLocal(o, sx, sy){
   if (!o || o.element.hidden) return null;
-  const canvas = o === web ? panelCanvas() : null;
-  /* Prefer live canvas DOM rect when CSS3D has updated layout (often accurate enough) */
-  if (canvas && canvas.style.display !== 'none'){
-    const r = canvas.getBoundingClientRect();
-    if (r.width > 8 && r.height > 8){
-      const nx = (sx - r.left) / r.width, ny = (sy - r.top) / r.height;
-      if (nx >= 0 && ny >= 0 && nx <= 1 && ny <= 1) return { nx, ny };
-    }
-  }
+  const origin = camera.position.clone();
+  const dir = rayDir(sx, sy);
+  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion).normalize();
+  const den = n.dot(dir);
+  if (Math.abs(den) < 1e-5) return null;
+  const t = n.dot(o.position.clone().sub(origin)) / den;
+  if (t < 0.05) return null;
+  const world = origin.add(dir.multiplyScalar(t));
+  return o.worldToLocal(world);
+}
+function panelContentRectLocal(o){
   const el = o.element;
-  const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
-  if (!w || !h) return null;
-  const corners = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => {
-    const p = scrOf(o.localToWorld(new THREE.Vector3(a, b, 0)));
-    return [p[0], p[1], p[2]];
-  });
-  if (corners.some(p => p[2] > 1 || !isFinite(p[0]))) return null;
-  if (!inQuad(sx, sy, corners)) return null;
-  const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  if (maxX - minX < 4 || maxY - minY < 4) return null;
-  let nx = (sx - minX) / (maxX - minX);
-  let ny = (sy - minY) / (maxY - minY);
-  /* Content inset: grab+title ~14%, bottom links ~12% of panel height */
-  const topC = 0.14, botC = 0.12;
-  if (ny < topC || ny > 1 - botC) return null;
-  ny = (ny - topC) / (1 - topC - botC);
-  return { nx: Math.min(1, Math.max(0, nx)), ny: Math.min(1, Math.max(0, ny)) };
+  const pw = el.offsetWidth, ph = el.offsetHeight;
+  if (!pw || !ph) return null;
+  let content = null;
+  if (o === web) content = (panelCanvas() && panelCanvas().style.display !== 'none' ? panelCanvas() : null) || q(web, '.wbox');
+  if (!content) content = el.querySelector('.wbox, .wcanvas, .yt, .spHost, .castC');
+  let cl = 0, ct = 0, cw = pw, ch = ph;
+  if (content && content.offsetWidth > 4 && content.offsetHeight > 4){
+    /* Sum offsetLeft/Top until the panel element (DOM layout space, pre-CSS3D) */
+    let x = 0, y = 0, node = content;
+    let guard = 0;
+    while (node && node !== el && guard++ < 12){
+      x += node.offsetLeft || 0;
+      y += node.offsetTop || 0;
+      const par = node.offsetParent;
+      if (!par || par === el){ node = par; break; }
+      /* Crossed into non-panel offsetParent: use ratio of client rects within panel */
+      if (par === document.body || par === document.documentElement){
+        const pr = el.getBoundingClientRect(), cr = content.getBoundingClientRect();
+        if (pr.width > 1 && pr.height > 1){
+          x = ((cr.left - pr.left) / pr.width) * pw;
+          y = ((cr.top - pr.top) / pr.height) * ph;
+          cw = (cr.width / pr.width) * pw;
+          ch = (cr.height / pr.height) * ph;
+        }
+        node = el;
+        break;
+      }
+      node = par;
+    }
+    if (node === el || guard >= 12){
+      cl = x; ct = y;
+      if (cw === pw){ cw = content.offsetWidth; ch = content.offsetHeight; }
+    }
+  } else {
+    ct = 40; ch = Math.max(1, ph - 40 - 48);
+  }
+  return {
+    x0: cl - pw / 2,
+    x1: cl + cw - pw / 2,
+    yTop: ph / 2 - ct,
+    yBot: ph / 2 - (ct + ch),
+    cw, ch, pw, ph
+  };
+}
+function panelContentUV(o, sx, sy){
+  if (!o || o.element.hidden) return null;
+  const loc = panelRayHitLocal(o, sx, sy);
+  if (!loc) return null;
+  const R = panelContentRectLocal(o);
+  if (!R || R.cw < 1 || R.ch < 1) return null;
+  const nx = (loc.x - R.x0) / (R.x1 - R.x0);
+  const ny = (R.yTop - loc.y) / (R.yTop - R.yBot);
+  if (!isFinite(nx) || !isFinite(ny)) return null;
+  if (nx < -0.02 || ny < -0.02 || nx > 1.02 || ny > 1.02) return null;
+  return {
+    nx: Math.min(1, Math.max(0, nx)),
+    ny: Math.min(1, Math.max(0, ny)),
+    _px: Math.round(Math.min(1, Math.max(0, nx)) * 1280),
+    _py: Math.round(Math.min(1, Math.max(0, ny)) * 720)
+  };
+}
+/** Legacy name used by diagnostics */
+function panelUVFromProjection(o, sx, sy){
+  return panelContentUV(o, sx, sy);
 }
 function panelNormFromEvent(ev){
   const x = ('clientX' in ev ? ev.clientX : (ev.touches && ev.touches[0] && ev.touches[0].clientX));
@@ -530,7 +575,26 @@ function panelNormFromEvent(ev){
   if (x == null) return null;
   return panelNormFromXY(x, y);
 }
-const INPUT_DIAG = { pinch:0, uv:0, bridge:0, drop:'', line:'', lastNx:0, lastNy:0 };
+const INPUT_DIAG = { pinch:0, uv:0, bridge:0, drop:'', line:'', lastNx:0, lastNy:0, mark:true };
+function touchMark(uv){
+  if (!window._touchCoordOn || !uv) return;
+  let m = document.getElementById('touchMark');
+  if (!m){
+    m = document.createElement('div');
+    m.id = 'touchMark';
+    m.style.cssText = 'position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border:2px solid #5ee0ff;border-radius:50%;pointer-events:none;z-index:20;box-shadow:0 0 8px #5ee0ff';
+    document.body.appendChild(m);
+  }
+  /* Project content UV back to approximate screen via canvas rect if available */
+  const c = panelCanvas();
+  if (c && c.style.display !== 'none'){
+    const r = c.getBoundingClientRect();
+    m.style.left = (r.left + uv.nx * r.width) + 'px';
+    m.style.top = (r.top + uv.ny * r.height) + 'px';
+    m.style.display = 'block';
+  }
+  INPUT_DIAG.line = `uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)} px=${Math.round(uv.nx*1280)},${Math.round(uv.ny*720)}`;
+}
 function sendBrowserPointer(action, nx, ny){
   const nb = nativeBridge();
   if (!nb){
@@ -1210,6 +1274,11 @@ const acts = {
     PERF.hud = true; $('#perfHud').classList.add('on');
     toast(on ? 'Input diagnostics ON' : 'Input diagnostics OFF');
   },
+  touchCoord: () => {
+    window._touchCoordOn = !window._touchCoordOn;
+    PERF.hud = true; $('#perfHud').classList.add('on');
+    toast(window._touchCoordOn ? 'Touch coord markers ON — pinch content' : 'Touch coord markers OFF');
+  },
   openInputDiag: () => {
     const nb = nativeBridge();
     if (nb && nb.openInputDiagPage){ try { nb.openInputDiagPage(); setPanelTextureMode(true); front(web); toast('Input test page'); return; } catch {} }
@@ -1473,11 +1542,15 @@ function pinchStart(size){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv){
       INPUT_DIAG.uv++;
-      INPUT_DIAG.line = `pinch uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)}`;
+      INPUT_DIAG.line = `pinch uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)} px=${uv._px},${uv._py}`;
       panelInteract = true; browserFocus = true;
+      panelGesture.dragAcc = 0;
+      panelGesture.scrolling = false;
+      panelGesture.downUv = { nx: uv.nx, ny: uv.ny };
       try { front(web); } catch {}
       sendBrowserPointer('down', uv.nx, uv.ny);
-      lastPtr = uv;
+      lastPtr = { nx: uv.nx, ny: uv.ny };
+      touchMark(uv);
       return;
     } else {
       INPUT_DIAG.drop = 'uv-null';
@@ -1500,8 +1573,13 @@ function pinchStart(size){
 }
 function pinchEnd(){
   if (panelInteract && panelTexOn){
-    const uv = panelNormFromXY(cur.x, cur.y) || lastPtr || {nx: 0.5, ny: 0.5};
+    const scrolling = panelGesture.scrolling || panelGesture.dragAcc > 12;
+    let uv = panelNormFromXY(cur.x, cur.y) || lastPtr;
+    /* Stable click: release near the original down UV if movement was tiny */
+    if (!scrolling && panelGesture.downUv) uv = panelGesture.downUv;
+    if (!uv) uv = { nx: 0.5, ny: 0.5 };
     sendBrowserPointer('up', uv.nx, uv.ny);
+    touchMark(uv);
     panelInteract = false;
     lastPtr = null;
   }
@@ -1549,7 +1627,8 @@ function handle(dt){
   // cursor: fingertip when pointing, between thumb and index otherwise
   const tx = pointing ? P[8][0] : (P[4][0] + P[8][0]) / 2, ty = pointing ? P[8][1] : (P[4][1] + P[8][1]) / 2;
   if (!cur.on){ cur.x = tx; cur.y = ty; cur.on = true; }
-  const k = pinching ? .4 : .55; cur.x += (tx - cur.x) * k; cur.y += (ty - cur.y) * k;
+  const k = (pinching && panelInteract) ? 0.62 : pinching ? 0.48 : 0.55;
+  cur.x += (tx - cur.x) * k; cur.y += (ty - cur.y) * k;
 
   // pinch (looser than v1 so it catches easier)
   if (!pinching && pd < .33) pinchStart(size);
@@ -1559,12 +1638,18 @@ function handle(dt){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv && lastPtr){
       const sdx = (uv.nx - lastPtr.nx) * 1280, sdy = (uv.ny - lastPtr.ny) * 720;
-      if (Math.hypot(sdx, sdy) > 6) sendBrowserScroll(sdx, sdy);
-      sendBrowserPointer('move', uv.nx, uv.ny);
-      lastPtr = uv;
+      const distPx = Math.hypot(sdx, sdy);
+      /* Accumulate movement to classify scroll vs click (no dual scrollBy) */
+      if (!panelInteract._dragAcc) panelGesture.dragAcc = 0;
+      panelInteract._dragAcc += distPx;
+      if (distPx > 1.5){
+        /* Smooth drag: only MotionEvent MOVE — native page scrolls with the finger */
+        sendBrowserPointer('move', uv.nx, uv.ny);
+        lastPtr = { nx: uv.nx, ny: uv.ny };
+        panelGesture.scrolling = panelGesture.dragAcc > 12;
+      }
     } else if (uv){
-      sendBrowserPointer('move', uv.nx, uv.ny);
-      lastPtr = uv;
+      lastPtr = { nx: uv.nx, ny: uv.ny };
     }
   }
   if (drag && pinching){

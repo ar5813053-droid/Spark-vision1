@@ -270,6 +270,10 @@ class BrowserPanelEngine(
         }
     }
 
+    /**
+     * Phase 10.3.3: scroll is finger-drag only (MOVE). Do not also scrollBy —
+     * that double-applied motion and felt jumpy/hard to control.
+     */
     fun injectScroll(dx: Float, dy: Float) {
         val w = webView ?: return
         mainHandler.post {
@@ -281,7 +285,6 @@ class BrowserPanelEngine(
             lastX = min(WIDTH - 1f, max(0f, lastX + dx))
             lastY = min(HEIGHT - 1f, max(0f, lastY + dy))
             dispatchFinger(w, MotionEvent.ACTION_MOVE, lastX, lastY, now)
-            try { w.scrollBy(dx.toInt(), dy.toInt()) } catch (_: Exception) {}
         }
     }
 
