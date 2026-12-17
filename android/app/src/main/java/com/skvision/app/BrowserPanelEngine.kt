@@ -19,6 +19,8 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.MotionEvent
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import android.view.View
 import android.view.InputDevice
 import android.view.WindowManager
@@ -80,6 +82,19 @@ class BrowserPanelEngine(
     private var moved = false
     private val recentMoves = ArrayList<LongArray>(16)
     private var pointer2Active = false
+
+    /** Phase 10.3.2 input diagnostics (toggle via setInputDiag) */
+    @Volatile var inputDiagEnabled = false
+    @Volatile var diagDispatch = 0L
+    @Volatile var diagDown = 0L
+    @Volatile var diagMove = 0L
+    @Volatile var diagUp = 0L
+    @Volatile var diagCancel = 0L
+    @Volatile var diagLastAction = ""
+    @Volatile var diagLastXY = ""
+    @Volatile var diagLastUrl = ""
+    @Volatile var diagTouchReceived = 0L
+    @Volatile var diagLastDrop = ""
 
     val isRunning: Boolean get() = running
     val viewportWidth: Int get() = WIDTH
@@ -284,39 +299,49 @@ class BrowserPanelEngine(
     fun injectText(text: String) {
         val w = webView ?: return
         mainHandler.post {
-            val payload = org.json.JSONObject.quote(text)
-            w.evaluateJavascript(
-                """
-                (function(t){
-                  var el = document.activeElement;
-                  if(!el || el === document.body || el === document.documentElement){
-                    el = document.querySelector('input[type=search],input[name=q],textarea,[contenteditable=true],input:not([type=hidden]):not([type=submit])');
-                    if(el) try{el.focus();}catch(e){}
-                  }
-                  if(!el) return 'no-el';
-                  if(t === '\\b' || t.charCodeAt(0) === 8){
-                    if(el.isContentEditable){ document.execCommand('delete'); return 'del'; }
-                    if('value' in el){
-                      var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
-                      if(s===e && s>0){ el.value = el.value.slice(0,s-1)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s-1;}catch(err){} }
-                      else { el.value = el.value.slice(0,s)+el.value.slice(e); try{el.selectionStart=el.selectionEnd=s;}catch(err){} }
-                      el.dispatchEvent(new Event('input',{bubbles:true}));
+            w.requestFocus()
+            try {
+                val ic = w.onCreateInputConnection(EditorInfo())
+                if (ic != null) {
+                    when {
+                        text == "\b" || text == "\u0008" -> {
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                        }
+                        text == "\n" || text == "\r" -> {
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                        }
+                        else -> ic.commitText(text, 1)
                     }
-                    return 'del';
-                  }
-                  if(el.isContentEditable){ document.execCommand('insertText', false, t); return 'ok'; }
-                  if('value' in el){
-                    var s = el.selectionStart||el.value.length, e = el.selectionEnd||s;
-                    el.value = el.value.slice(0,s) + t + el.value.slice(e);
-                    try{ el.selectionStart = el.selectionEnd = s + t.length; }catch(err){}
-                    el.dispatchEvent(new Event('input',{bubbles:true}));
-                    el.dispatchEvent(new Event('change',{bubbles:true}));
-                  }
-                  return 'ok';
-                })($payload);
-                """.trimIndent(),
-                null
-            )
+                    if (inputDiagEnabled) Log.i(TAG, "injectText via InputConnection len=${text.length}")
+                    return@post
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "InputConnection failed", e)
+            }
+            // Fallback: KeyEvent for specials, JS for plain (last resort)
+            when {
+                text == "\b" || text == "\u0008" -> {
+                    w.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    w.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                }
+                text == "\n" || text == "\r" -> {
+                    w.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    w.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                }
+                else -> {
+                    val payload = org.json.JSONObject.quote(text)
+                    w.evaluateJavascript(
+                        "(function(t){var el=document.activeElement;if(!el)return'no';" +
+                        "if(el.isContentEditable){document.execCommand('insertText',false,t);return'ce';}" +
+                        "if('value' in el){var s=el.selectionStart||el.value.length,e=el.selectionEnd||s;" +
+                        "el.value=el.value.slice(0,s)+t+el.value.slice(e);try{el.selectionStart=el.selectionEnd=s+t.length}catch(x){}" +
+                        "el.dispatchEvent(new InputEvent('input',{bubbles:true,data:t,inputType:'insertText'}));return'val'}return'?'})($payload);",
+                        null
+                    )
+                }
+            }
         }
     }
 
@@ -356,6 +381,10 @@ class BrowserPanelEngine(
         }
     }
 
+    /**
+     * Phase 10.3.2: ONE authoritative dispatch path.
+     * Presentation window decorView owns root → WebView. Do not multi-dispatch.
+     */
     private fun dispatchFinger(w: WebView, action: Int, x: Float, y: Float, now: Long) {
         val props = arrayOf(MotionEvent.PointerProperties().apply {
             id = 0
@@ -364,19 +393,55 @@ class BrowserPanelEngine(
         val coords = arrayOf(MotionEvent.PointerCoords().apply {
             this.x = x; this.y = y; pressure = 1f; size = 0.25f
         })
+        val downTime = if (gestureDownTime != 0L) gestureDownTime else now
         val ev = MotionEvent.obtain(
-            gestureDownTime, now, action, 1, props, coords,
+            downTime, now, action, 1, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
         try {
-            // Deliver to Presentation root first, then WebView — both must see the sequence
-            presentation?.window?.decorView?.dispatchTouchEvent(MotionEvent.obtain(ev))
-            val root = try { presentation?.root } catch (_: Exception) { null }
-            root?.dispatchTouchEvent(MotionEvent.obtain(ev))
-            w.dispatchTouchEvent(ev)
+            val target = presentation?.window?.decorView
+            val delivered = if (target != null) {
+                target.dispatchTouchEvent(ev)
+            } else {
+                // Presentation not ready — single fallback to WebView only
+                diagLastDrop = "no-presentation-decor"
+                w.dispatchTouchEvent(ev)
+            }
+            diagDispatch++
+            when (action) {
+                MotionEvent.ACTION_DOWN -> diagDown++
+                MotionEvent.ACTION_MOVE -> diagMove++
+                MotionEvent.ACTION_UP -> diagUp++
+                MotionEvent.ACTION_CANCEL -> diagCancel++
+            }
+            diagLastAction = when (action) {
+                MotionEvent.ACTION_DOWN -> "DOWN"
+                MotionEvent.ACTION_MOVE -> "MOVE"
+                MotionEvent.ACTION_UP -> "UP"
+                MotionEvent.ACTION_CANCEL -> "CANCEL"
+                else -> action.toString()
+            }
+            diagLastXY = "${x.toInt()},${y.toInt()}"
+            diagLastUrl = w.url ?: ""
+            if (inputDiagEnabled) {
+                Log.i(TAG, "INPUT $diagLastAction xy=$diagLastXY delivered=$delivered url=$diagLastUrl")
+            }
         } finally {
             ev.recycle()
         }
+    }
+
+    fun setInputDiag(enabled: Boolean) {
+        inputDiagEnabled = enabled
+        if (!enabled) return
+        Log.i(TAG, "input diag ON vw=${webView?.width}x${webView?.height} running=$running")
+    }
+
+    fun inputDiagSnapshot(): String {
+        val w = webView
+        return "disp=$diagDispatch dn=$diagDown mv=$diagMove up=$diagUp can=$diagCancel " +
+            "touchRx=$diagTouchReceived act=$diagLastAction xy=$diagLastXY " +
+            "wv=${w?.width ?: 0}x${w?.height ?: 0} url=${(w?.url ?: "").take(60)} drop=$diagLastDrop"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -412,6 +477,14 @@ class BrowserPanelEngine(
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 onState("progress", newProgress.toString())
             }
+        }
+        // Count touches that actually reach the WebView (diagnostic)
+        w.setOnTouchListener { _, event ->
+            diagTouchReceived++
+            if (inputDiagEnabled) {
+                Log.i(TAG, "WebView.onTouch action=${event.actionMasked} x=${event.x} y=${event.y}")
+            }
+            false // do not consume — WebView handles the event
         }
     }
 

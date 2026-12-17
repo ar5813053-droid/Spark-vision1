@@ -530,11 +530,29 @@ function panelNormFromEvent(ev){
   if (x == null) return null;
   return panelNormFromXY(x, y);
 }
+const INPUT_DIAG = { pinch:0, uv:0, bridge:0, drop:'', line:'', lastNx:0, lastNy:0 };
 function sendBrowserPointer(action, nx, ny){
   const nb = nativeBridge();
-  if (!nb){ if (action === 'down') toast('Open browser in the SK Vision app for live clicks'); return; }
-  if (!panelTexOn){ if (action === 'down') toast('Browser panel not live — open a site from Menu'); return; }
-  try { nb.pointer(action, +nx, +ny); } catch (e) { if (action === 'down') toast('Pointer failed'); }
+  if (!nb){
+    INPUT_DIAG.drop = 'no-native-bridge';
+    INPUT_DIAG.line = 'drop=no-native-bridge';
+    if (action === 'down') toast('Open browser in the SK Vision app for live clicks');
+    return;
+  }
+  if (!panelTexOn){
+    INPUT_DIAG.drop = 'panelTexOff';
+    INPUT_DIAG.line = 'drop=panelTexOff';
+    if (action === 'down') toast('Browser panel not live — open a site from Menu');
+    return;
+  }
+  INPUT_DIAG.bridge++;
+  INPUT_DIAG.lastNx = nx; INPUT_DIAG.lastNy = ny;
+  INPUT_DIAG.line = `bridge ${action} uv=${(+nx).toFixed(3)},${(+ny).toFixed(3)} px=${Math.round(nx*1280)},${Math.round(ny*720)}`;
+  try { nb.pointer(action, +nx, +ny); }
+  catch (e) {
+    INPUT_DIAG.drop = 'pointer-throw';
+    if (action === 'down') toast('Pointer failed');
+  }
 }
 function sendBrowserScroll(dx, dy){
   const nb = nativeBridge(); if (!nb || !panelTexOn) return;
@@ -1094,7 +1112,12 @@ const acts = {
     if (browserFocus && panelTexOn && nativeBridge()){ try { nativeBridge().typeText('\b'); } catch {} }
   },
   kClear: () => { kText = ''; kShow(); }, kClose: () => { kb.element.hidden = true; },
-  kGo: () => { if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim()); },
+  kGo: () => {
+    if (browserFocus && panelTexOn && nativeBridge()){
+      try { nativeBridge().typeText('\n'); toast('Enter sent to page'); return; } catch {}
+    }
+    if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim());
+  },
   kYT: () => {
     const t = kText.trim();
     if (!t) return toast('Type or paste a YouTube link first');
@@ -1148,8 +1171,52 @@ const acts = {
   keepDraw: e => { keepDraw = !keepDraw; try { localStorage.setItem('skv-keepdraw', keepDraw ? '1' : ''); } catch {} e.textContent = 'Keep drawings: ' + (keepDraw ? 'On' : 'Off'); },
   penMode: e => { penLine = !penLine; e.textContent = penLine ? '／ Line' : '✎ Free'; toast(penLine ? 'Line: pinch at start, move, let go at end' : 'Free drawing'); },
   undo: () => strokes.pop(), clearDraw: () => { strokes.length = 0; toast('Drawings cleared'); },
-  exitMode: () => setMode('ui')
+  exitMode: () => setMode('ui'),
+  sparkAi: () => {
+    const nb = sparkNative();
+    if (!nb || !nb.sparkListen){ toast('Voice needs the Android APK'); return; }
+    const mic = $('#sparkMic');
+    if (sparkState.mode === 'listening'){
+      try { nb.sparkStop(); } catch {}
+      if (mic) mic.classList.remove('on');
+      sparkState.mode = 'idle';
+      toast('Mic off');
+    } else {
+      try { nb.sparkListen(); } catch (e) { toast('Mic failed'); return; }
+      if (mic) mic.classList.add('on');
+      sparkState.mode = 'listening';
+      toast('Listening…');
+    }
+  },
+  sparkManual: () => { sparkOpenManual(); },
+  sparkCloseManual: () => sparkCloseManual(),
+  sparkHideBar: () => {
+    if (typeof sparkBar !== 'undefined' && sparkBar) sparkBar.element.hidden = true;
+    toast('Bar hidden — Menu → Spark AI bar');
+  },
+  sparkShowBar: () => {
+    if (typeof sparkBar !== 'undefined' && sparkBar){
+      sparkBar.element.hidden = false;
+      front(sparkBar, -0.35);
+      toast('Spark AI bar');
+    }
+  },
+  inputDiag: () => {
+    const nb = nativeBridge();
+    if (!nb || !nb.setInputDiag){ toast('Input diag needs APK'); return; }
+    const on = !(window._inputDiagOn);
+    window._inputDiagOn = on;
+    try { nb.setInputDiag(on); } catch {}
+    PERF.hud = true; $('#perfHud').classList.add('on');
+    toast(on ? 'Input diagnostics ON' : 'Input diagnostics OFF');
+  },
+  openInputDiag: () => {
+    const nb = nativeBridge();
+    if (nb && nb.openInputDiagPage){ try { nb.openInputDiagPage(); setPanelTextureMode(true); front(web); toast('Input test page'); return; } catch {} }
+    openWeb('file:///android_asset/www/input-diag.html');
+  }
 };
+
 function run(b){
   b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 180);
   const inRing = !!b.closest('#ring');
@@ -1402,13 +1469,19 @@ function pinchStart(size){
   }
   /* 2) Browser page content — UV mapping first (CSS3D-safe), then do NOT window-drag */
   if (panelTexOn && nativeBridge()){
+    INPUT_DIAG.pinch++;
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv){
+      INPUT_DIAG.uv++;
+      INPUT_DIAG.line = `pinch uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)}`;
       panelInteract = true; browserFocus = true;
       try { front(web); } catch {}
       sendBrowserPointer('down', uv.nx, uv.ny);
       lastPtr = uv;
       return;
+    } else {
+      INPUT_DIAG.drop = 'uv-null';
+      INPUT_DIAG.line = 'drop=uv-null (not over content)';
     }
   }
   if (mode !== 'ui') return;
@@ -1695,7 +1768,9 @@ function loop(now){
         `browserHz ${PERF.browserHz}  drops ${PERF.drops}\n` +
         `dpr ${DPR}  inf ${INF.w}x${INF.h} ${INF.delegate}\n` +
         `hand ${handPresent ? (handMoving ? 'move' : 'still') : 'none'} every ${adaptiveHandEvery()}\n` +
-        heap + bstats + (therm ? `thermal ${therm}\n` : '');
+        heap + bstats + (therm ? `thermal ${therm}\n` : '') +
+        (window._inputDiagOn ? ((() => { try { const nb = nativeBridge(); return nb && nb.inputDiag ? ('input '+nb.inputDiag()+'\n') : ''; } catch { return ''; } })()) : '') +
+        (INPUT_DIAG.line ? ('js '+INPUT_DIAG.line+'\n') : '');
     }
     /* auto downshift if sustained low FPS */
     if (PERF.auto && fps > 0 && fps < 22 && PERF.mode < 2){

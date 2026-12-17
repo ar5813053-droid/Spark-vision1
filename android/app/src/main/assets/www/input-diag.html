@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"/>
+<title>SK Vision Input Diag</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; padding:16px; margin:0; }
+  h1 { font-size:20px; color:#5ee0ff; }
+  button, input { font-size:18px; min-height:48px; margin:8px 0; padding:8px 14px; }
+  #log { white-space:pre-wrap; background:#1a1a22; padding:12px; border-radius:8px; max-height:180px; overflow:auto; font-size:13px; }
+  .scroll { height:220px; overflow:auto; border:1px solid #444; padding:12px; margin:12px 0; background:#181820; }
+  .ok { color:#7dffb3; }
+</style>
+</head>
+<body>
+  <h1>Input diagnostic page</h1>
+  <p>If native touch reaches this WebView, counters increase.</p>
+  <button id="btn" type="button">Tap me</button>
+  <div>Clicks: <b id="clicks" class="ok">0</b> · Pointer events: <b id="ptrs" class="ok">0</b></div>
+  <p><input id="inp" type="text" placeholder="Focus and type here" style="width:90%"/></p>
+  <div class="scroll" id="sc">
+    <p>Scroll area — drag up/down</p>
+    <p>Line 2</p><p>Line 3</p><p>Line 4</p><p>Line 5</p>
+    <p>Line 6</p><p>Line 7</p><p>Line 8</p><p>Line 9</p>
+    <p>Line 10</p><p>Line 11</p><p>Line 12</p><p>End</p>
+  </div>
+  <div id="log"></div>
+<script>
+let clicks=0, ptrs=0;
+const log = (m) => { const el=document.getElementById('log'); el.textContent = m + '\\n' + el.textContent; };
+document.getElementById('btn').addEventListener('click', () => {
+  clicks++; document.getElementById('clicks').textContent = clicks; log('click #' + clicks);
+});
+['pointerdown','pointerup','pointermove','touchstart','touchend','mousedown','mouseup'].forEach(ev => {
+  document.addEventListener(ev, (e) => {
+    ptrs++; document.getElementById('ptrs').textContent = ptrs;
+    if (ev !== 'pointermove' && ev !== 'mousemove') log(ev + ' @' + Math.round(e.clientX||0) + ',' + Math.round(e.clientY||0));
+  }, {passive:true});
+});
+document.getElementById('inp').addEventListener('input', (e) => log('input: ' + e.target.value));
+</script>
+</body>
+</html>

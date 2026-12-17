@@ -597,4 +597,10 @@ class MainActivity : AppCompatActivity() {
 
     fun sparkSttAvailable(): Boolean = sparkAI?.isSttAvailable() == true
 
+
+    fun setInputDiag(on: Boolean) {
+        panelEngine?.setInputDiag(on)
+    }
+
+    fun inputDiagSnapshot(): String = panelEngine?.inputDiagSnapshot() ?: "engine=null"
 }

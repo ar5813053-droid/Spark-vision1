@@ -132,4 +132,17 @@ class SKVisionBridge(private val host: MainActivity) {
 
     @JavascriptInterface
     fun sparkSttAvailable(): Boolean = host.sparkSttAvailable()
+
+    @JavascriptInterface
+    fun setInputDiag(on: Boolean) {
+        host.runOnUiThread { host.setInputDiag(on) }
+    }
+
+    @JavascriptInterface
+    fun inputDiag(): String = host.inputDiagSnapshot()
+
+    @JavascriptInterface
+    fun openInputDiagPage() {
+        host.runOnUiThread { host.openPanelBrowser("file:///android_asset/www/input-diag.html") }
+    }
 }
