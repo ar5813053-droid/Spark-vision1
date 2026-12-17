@@ -175,9 +175,9 @@ class BrowserPanelEngine(
      */
     fun setPerfMode(mode: Int) {
         when (mode) {
-            0 -> { minFrameIntervalMs = 33L; jpegQuality = 70 }
-            2 -> { minFrameIntervalMs = 80L; jpegQuality = 40 }
-            else -> { minFrameIntervalMs = 50L; jpegQuality = 55 }
+            0 -> { minFrameIntervalMs = 40L; jpegQuality = 65 }
+            2 -> { minFrameIntervalMs = 90L; jpegQuality = 38 }
+            else -> { minFrameIntervalMs = 55L; jpegQuality = 50 }
         }
         Log.i(TAG, "perfMode=$mode interval=${minFrameIntervalMs}ms q=$jpegQuality")
     }

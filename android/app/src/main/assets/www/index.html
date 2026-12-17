@@ -234,7 +234,7 @@ function applyPerfMode(mode, announce = true){
   try { if (nb && nb.setPerfMode) nb.setPerfMode(PERF.mode); } catch {}
   /* DPR / WebGL / tracking rate */
   if (PERF.mode === 0){
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    DPR = Math.min(window.devicePixelRatio || 1, 1.75);
     try { gl.setPixelRatio(DPR); } catch {}
     HAND_EVERY = 1; HAND_COMPLEXITY = 1;
   } else if (PERF.mode === 2){
@@ -312,7 +312,14 @@ const panels = [];
 function makePanel(html, w, cls, dist){
   const el = document.createElement('div');
   el.className = 'panel ' + (cls || ''); el.style.width = w + 'px'; el.innerHTML = html;
-  const o = new CSS3DObject(el); o.userData.dist = dist || 1600; el._obj = o; scene.add(o); panels.push(o); return o;
+  const o = new CSS3DObject(el);
+  o.userData.dist = dist || 1600;
+  /* Phase 11 prep (not implemented UI): independent resize + surface type */
+  o.userData.panelW = w;
+  o.userData.panelH = null; /* null = auto from content */
+  o.userData.resize = { enabled: false, handles: ['l','r','t','b'], aspectLock: false };
+  o.userData.surface = { type: 'flat', curvature: 0 }; /* curved monitors later */
+  el._obj = o; scene.add(o); panels.push(o); return o;
 }
 const q = (o, s) => o.element.querySelector(s);
 const vid = makePanel(`
@@ -461,15 +468,26 @@ function setPanelTextureMode(on){
   else browserFocus = false;
 }
 let panelPaintBusy = false, lastPanelB64 = '';
+let lastPaintWall = 0;
 function paintPanelFrame(){
   const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+  /* Skip decode when browser panel not visible */
+  if (web && web.element && web.element.hidden) return;
   if (panelPaintBusy){ PERF.drops++; return; }
+  const now = performance.now();
+  /* Adaptive decode interval: protect FPS under load (Phase 10.6) */
+  let minPaint = 33;
+  if (PERF.mode === 2) minPaint = 80;
+  else if (PERF.mode === 1) minPaint = 50;
+  if (PERF.fps > 0 && PERF.fps < 28) minPaint = Math.max(minPaint, 70);
+  if (now - lastPaintWall < minPaint){ PERF.drops++; return; }
   let b64 = '';
   try { b64 = nb.latestFrame() || ''; } catch { return; }
   if (!b64 || b64 === lastPanelB64) return;
   lastPanelB64 = b64;
+  lastPaintWall = now;
   const c = panelCanvas(); if (!c) return;
-  const ctx = c.getContext('2d', { alpha: false });
+  const ctx = c.getContext('2d', { alpha: false, desynchronized: true });
   panelPaintBusy = true;
   panelImg.onload = () => {
     try { ctx.drawImage(panelImg, 0, 0, c.width, c.height); } catch {}
@@ -1500,8 +1518,10 @@ function track(now){
 }
 function scheduleTrack(now){
   if (handsPaused || !hl) return;
-  /* Run tracking in this turn after render work — avoids idle starvation on Android */
-  track(now || performance.now());
+  /* Phase 10.6: under heavy frame time, skip an extra hand tick when idle */
+  const n = now || performance.now();
+  if (!handPresent && !pinching && PERF.frameMs > 32 && (n - lastTrackWall) < 90) return;
+  track(n);
 }
 
 const cur = {x: 0, y: 0, on: false};
@@ -1637,16 +1657,17 @@ function handle(dt){
   if (pinching && panelInteract && panelTexOn){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv && lastPtr){
-      const sdx = (uv.nx - lastPtr.nx) * 1280, sdy = (uv.ny - lastPtr.ny) * 720;
+      /* Phase 10.6: low-pass UV deltas to cut hand jitter without large lag */
+      const a = panelGesture.scrolling ? 0.48 : 0.38;
+      const snx = lastPtr.nx + (uv.nx - lastPtr.nx) * a;
+      const sny = lastPtr.ny + (uv.ny - lastPtr.ny) * a;
+      const sdx = (snx - lastPtr.nx) * 1280, sdy = (sny - lastPtr.ny) * 720;
       const distPx = Math.hypot(sdx, sdy);
-      /* Accumulate movement to classify scroll vs click (no dual scrollBy) */
-      if (!panelInteract._dragAcc) panelGesture.dragAcc = 0;
-      panelInteract._dragAcc += distPx;
-      if (distPx > 1.5){
-        /* Smooth drag: only MotionEvent MOVE — native page scrolls with the finger */
-        sendBrowserPointer('move', uv.nx, uv.ny);
-        lastPtr = { nx: uv.nx, ny: uv.ny };
-        panelGesture.scrolling = panelGesture.dragAcc > 12;
+      panelGesture.dragAcc += distPx;
+      if (distPx > 1.2){
+        sendBrowserPointer('move', snx, sny);
+        lastPtr = { nx: snx, ny: sny };
+        panelGesture.scrolling = panelGesture.dragAcc > 14;
       }
     } else if (uv){
       lastPtr = { nx: uv.nx, ny: uv.ny };
@@ -1821,6 +1842,12 @@ function loop(now){
   updGame(dt, tips); animObjects(dt, now / 1000);
   if (world === 'space') drawEnv();
   drawFx(dt);
+  /* Phase 10.6: sync Three visibility with DOM hidden to cut CSS3D cost */
+  for (let i = 0; i < panels.length; i++){
+    const o = panels[i];
+    const vis = o.element && !o.element.hidden;
+    if (o.visible !== vis) o.visible = vis;
+  }
   gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
   rafFrames++;
   const dtMs = now - lastRaf; lastRaf = now;
