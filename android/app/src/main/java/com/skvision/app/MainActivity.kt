@@ -1,5 +1,7 @@
 package com.skvision.app
 
+import android.util.Base64
+
 import com.skvision.app.ai.SparkAIManager
 
 import android.Manifest
