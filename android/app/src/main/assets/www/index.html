@@ -24,7 +24,7 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -
 #gl{z-index:3}#fx{z-index:4}#hands{z-index:5}
 #world{position:fixed;inset:0;z-index:2}
 #world>div{pointer-events:none}
-.panel{pointer-events:auto;touch-action:none;background:transparent;border:1.5px solid var(--border);border-radius:14px;padding:10px;color:var(--ink);box-shadow:none;outline:2px solid transparent;outline-offset:3px}
+.panel{pointer-events:auto;touch-action:none;background:rgba(12,16,28,.92);border:1.5px solid var(--border);border-radius:14px;padding:10px;color:var(--ink);box-shadow:none;outline:2px solid transparent;outline-offset:3px;opacity:1!important}
 .panel.aim{outline-color:rgba(94,224,255,.45)}
 .panel.held{outline-color:var(--acc)}
 .panel[hidden]{display:none}
@@ -182,7 +182,8 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 
 .panel.abarp{padding:8px 10px}
 .abar{display:flex;gap:8px;align-items:center;overflow-x:auto;max-width:100%;padding:4px}
-.abar .dico{width:46px;height:46px;min-height:46px;border-radius:12px;flex-shrink:0}
+.abar .dico{width:46px;height:46px;min-height:46px;border-radius:12px;flex-shrink:0;display:flex;align-items:center;justify-content:center;padding:6px;overflow:hidden}
+.abar .dico img{width:28px;height:28px;object-fit:contain;display:block}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -446,12 +447,17 @@ function bendPlaneGeometry(geo, curvature, width){
 }
 function updateCurveMesh(o){
   if (!o || !o.userData) return;
+  /* Always keep CSS3D fully opaque — Phase 12.3 faded-content fix */
+  if (o.element) o.element.style.opacity = '1';
   const surf = o.userData.surface || { type: 'flat', curvature: 0 };
   const curved = surf.type === 'curved' && (surf.curvature || 0) > 0.02;
+  const panelVisible = o.element && !o.element.hidden;
   let mesh = o.userData.curveMesh;
-  if (!curved){
-    if (mesh){ mesh.visible = false; }
-    if (o.element) o.element.style.opacity = '';
+  /* Only the live native browser (web) gets a curve mesh texture.
+     Other panels stay CSS3D to avoid black empty meshes (ghost rectangles). */
+  const canTexture = (o === web) && panelTexOn && panelCanvas();
+  if (!curved || !panelVisible || !canTexture){
+    if (mesh) mesh.visible = false;
     return;
   }
   const w = o.userData.panelW || o.element.offsetWidth || 720;
@@ -459,30 +465,68 @@ function updateCurveMesh(o){
   const worldW = w * 0.4, worldH = h * 0.4;
   if (!mesh){
     const geo = new THREE.PlaneGeometry(1, 1, 32, 16);
-    const canvas = (o === web && panelCanvas()) || document.createElement('canvas');
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace || undefined;
-    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: false });
+    bendPlaneGeometry(geo, surf.curvature || 0.55, 1);
+    const tex = new THREE.CanvasTexture(panelCanvas());
+    if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex, side: THREE.DoubleSide, transparent: false, depthWrite: true, toneMapped: false
+    });
     mesh = new THREE.Mesh(geo, mat);
     mesh.userData.panel = o;
+    mesh.userData.panelId = 'web-curve';
     glScene.add(mesh);
     o.userData.curveMesh = mesh;
     o.userData.curveTex = tex;
+  } else {
+    mesh.geometry.dispose();
+    const geo = new THREE.PlaneGeometry(1, 1, 32, 16);
+    bendPlaneGeometry(geo, surf.curvature || 0.55, 1);
+    mesh.geometry = geo;
+  }
+  if (o.userData.curveTex){
+    o.userData.curveTex.image = panelCanvas();
+    o.userData.curveTex.needsUpdate = true;
   }
   mesh.visible = true;
   mesh.scale.set(worldW, worldH, 1);
   mesh.position.copy(o.position);
   mesh.quaternion.copy(o.quaternion);
-  const geo = new THREE.PlaneGeometry(1, 1, 32, 16);
-  bendPlaneGeometry(geo, surf.curvature, 1);
-  mesh.geometry.dispose();
-  mesh.geometry = geo;
-  if (o.userData.curveTex && o === web && panelCanvas()){
-    o.userData.curveTex.image = panelCanvas();
-    o.userData.curveTex.needsUpdate = true;
+}
+function hidePanelVisual(o){
+  if (!o) return;
+  if (o.element){
+    o.element.hidden = true;
+    o.element.style.opacity = '1';
   }
-  /* Soften CSS3D face to reduce double-image; chrome still useful for buttons */
-  if (o.element) o.element.style.opacity = '0.15';
+  o.visible = false;
+  if (o.userData && o.userData.curveMesh){
+    o.userData.curveMesh.visible = false;
+  }
+}
+function showPanelVisual(o){
+  if (!o) return;
+  if (o.element){
+    o.element.hidden = false;
+    o.element.style.opacity = '1';
+  }
+  o.visible = true;
+  updateCurveMesh(o);
+}
+function disposePanelMesh(o){
+  if (!o || !o.userData || !o.userData.curveMesh) return;
+  const mesh = o.userData.curveMesh;
+  mesh.visible = false;
+  glScene.remove(mesh);
+  try { mesh.geometry && mesh.geometry.dispose(); } catch {}
+  try {
+    if (mesh.material){
+      if (mesh.material.map && mesh.material.map !== o.userData.curveTex) mesh.material.map.dispose();
+      mesh.material.dispose();
+    }
+  } catch {}
+  o.userData.curveMesh = null;
+  /* keep curveTex if shared with live canvas — do not dispose panel canvas texture source */
 }
 function setSurfaceMode(o, type, curvature){
   o.userData.surface = { type: type || 'flat', curvature: curvature != null ? curvature : (type === 'curved' ? 0.55 : 0) };
@@ -523,10 +567,41 @@ const web = makePanel(`
     <button data-act="rotReset" data-p="web" title="Reset rotation">⟲</button>
     <button data-act="curveToggle" data-p="web" title="Flat/Curved">⌒</button>
     <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button class="btn-x" data-act="wClose" title="Close" aria-label="Close">×</button></div>
-  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#111;touch-action:none;pointer-events:auto"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
+  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#0a0a0a;touch-action:none;pointer-events:auto;opacity:1"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
   <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
     .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
 web.element.hidden = true;
+
+
+/* Phase 12.3: local brand marks (SVG data-URI) — no remote dependency at first paint */
+const LOGO = {
+  chatgpt: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#10a37f"/><path fill="#fff" d="M32 14c-4 0-7.5 2.6-8.9 6.3A9 9 0 0 0 14 29c0 3.6 2.1 6.7 5.2 8.1A9 9 0 0 0 23 50c3.7 0 6.9-2.2 8.3-5.4A9 9 0 0 0 50 35c0-3.5-2-6.6-5-8A9 9 0 0 0 41 14c-3 0-5.7 1.6-7.3 4A9 9 0 0 0 32 14z"/></svg>'),
+  claude: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#d4a27f"/><path fill="#1a1a1a" d="M20 44 L32 12 L44 44 H37 L32 28 L27 44 Z"/></svg>'),
+  grok: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#111"/><text x="32" y="40" text-anchor="middle" font-size="22" font-family="system-ui" font-weight="700" fill="#fff">Grok</text></svg>'),
+  github: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#24292f"/><path fill="#fff" d="M32 12c-11 0-20 9-20 20 0 8.9 5.8 16.4 13.8 19 .1-1 .2-2.5 0-3.6-1.4.3-5.3.6-6.1-3.5-.5-1.5-1.5-2.3-2.6-2.5-1.1-.3-.2-.9.8-.9 1.6 0 2.7 1.5 3.1 2.3 1.8 3 4.7 2.2 5.9 1.6.2-1.2.7-2.2 1.3-2.7-5.2-.6-10-2.4-10-12.2 0-2.4.9-4.4 2.3-6-.2-.6-.9-2.9.2-6 0 0 1.9-.6 6.2 2.3a21 21 0 0 1 11.2 0c4.3-2.9 6.2-2.3 6.2-2.3 1.1 3.1.4 5.4.2 6 1.4 1.6 2.3 3.6 2.3 6 0 9.8-4.8 11.6-10 12.2.8.7 1.5 2 1.5 4.1 0 2.7-.1 5.5 0 6.2C46.2 48.4 52 40.9 52 32c0-11-9-20-20-20z"/></svg>'),
+  youtube: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ff0000"/><path fill="#fff" d="M26 20v24l20-12z"/></svg>'),
+  chrome: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#fff"/><circle cx="32" cy="32" r="10" fill="#4285f4"/><path fill="#ea4335" d="M32 4a28 28 0 0 1 24.2 14H32z"/><path fill="#fbbc05" d="M56.2 18A28 28 0 0 1 42 56L32 32z"/><path fill="#34a853" d="M42 56A28 28 0 0 1 8 18h24z"/></svg>'),
+  gemini: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1a73e8"/><path fill="#fff" d="M32 10c2 10 12 20 22 22-10 2-20 12-22 22-2-10-12-20-22-22 10-2 20-12 22-22z"/></svg>'),
+  maps: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#34a853"/><path fill="#fff" d="M32 12c-8 0-14 6-14 14 0 12 14 26 14 26s14-14 14-26c0-8-6-14-14-14zm0 20a6 6 0 1 1 0-12 6 6 0 0 1 0 12z"/></svg>'),
+  stocks: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0f766e"/><path stroke="#5ee0ff" stroke-width="4" fill="none" d="M12 44 L24 32 L34 38 L52 16"/><circle cx="52" cy="16" r="4" fill="#5ee0ff"/></svg>'),
+  library: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#334155"/><rect x="14" y="16" width="12" height="32" rx="2" fill="#94a3b8"/><rect x="28" y="16" width="12" height="32" rx="2" fill="#cbd5e1"/><rect x="42" y="16" width="8" height="32" rx="2" fill="#64748b"/></svg>'),
+  settings: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#475569"/><circle cx="32" cy="32" r="8" fill="none" stroke="#e2e8f0" stroke-width="4"/><path stroke="#e2e8f0" stroke-width="4" fill="none" d="M32 12v6M32 46v6M12 32h6M46 32h6M18 18l4 4M42 42l4 4M46 18l-4 4M22 42l-4 4"/></svg>')
+};
+function logoFor(name){
+  const n = (name || '').toLowerCase();
+  if (n.includes('chatgpt') || n.includes('openai')) return LOGO.chatgpt;
+  if (n.includes('claude')) return LOGO.claude;
+  if (n.includes('grok')) return LOGO.grok;
+  if (n.includes('git')) return LOGO.github;
+  if (n.includes('youtube') || n === 'yt') return LOGO.youtube;
+  if (n.includes('chrome') || n.includes('google') && !n.includes('map')) return LOGO.chrome;
+  if (n.includes('gemini')) return LOGO.gemini;
+  if (n.includes('map')) return LOGO.maps;
+  if (n.includes('stock')) return LOGO.stocks;
+  if (n.includes('library') || n.includes('apps')) return LOGO.library;
+  if (n.includes('setting')) return LOGO.settings;
+  return null;
+}
 
 /* Phase 12.2: triple-monitor browser slots (focus switches single native WebView) */
 function makeBrowserSlot(title, homeUrl, w, cls){
@@ -534,7 +609,7 @@ function makeBrowserSlot(title, homeUrl, w, cls){
     <div class="wbar"><b style="margin-right:auto;padding-left:6px">${title}</b>
       <button data-act="slotFocus" data-slot="${cls}">Focus</button>
       <button class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button></div>
-    <div class="wbox" style="height:320px;background:#111;display:flex;align-items:center;justify-content:center;color:#8af;font-size:15px">
+    <div class="wbox" style="height:320px;background:rgba(20,28,48,.92);display:flex;align-items:center;justify-content:center;color:#cfe8ff;font-size:15px">
       <span class="slotHint">Pinch <b>Focus</b> for live browser · ${title}</span>
     </div>`, w, cls, 1400);
   o.userData.homeUrl = homeUrl;
@@ -557,9 +632,9 @@ function renderAppBar(){
   if (!host) return;
   host.innerHTML = '';
   const items = [
-    { name: 'Library', icon: '▦', act: 'appManager' },
-    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, icon: it.icon || '●', act: 'launchApp', idx })),
-    { name: 'Settings', icon: '⚙', act: 'menu' }
+    { name: 'Library', act: 'appManager' },
+    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon })),
+    { name: 'Settings', act: 'menu' }
   ];
   items.forEach(it => {
     const b = document.createElement('button');
@@ -568,7 +643,16 @@ function renderAppBar(){
     b.title = it.name;
     b.dataset.act = it.act;
     if (it.idx != null) b.dataset.idx = String(it.idx);
-    b.textContent = it.icon;
+    const src = logoFor(it.name);
+    if (src){
+      const img = document.createElement('img');
+      img.src = src; img.alt = it.name; img.width = 28; img.height = 28;
+      img.style.objectFit = 'contain';
+      img.draggable = false;
+      b.appendChild(img);
+    } else {
+      b.textContent = (it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•');
+    }
     host.appendChild(b);
   });
 }
@@ -773,7 +857,7 @@ function kbHandle(k){
   renderKeyboard();
 }
 
-function front(o, yOff = 0, yaw = 0){ o.element.hidden = false; toggleMenu(false); const d = fwd().applyAxisAngle(UP, yaw); d.y += yOff; place(o, d.normalize(), o.userData.dist); }
+function front(o, yOff = 0, yaw = 0){ showPanelVisual(o); toggleMenu(false); const d = fwd().applyAxisAngle(UP, yaw); d.y += yOff; place(o, d.normalize(), o.userData.dist); updateCurveMesh(o); }
 const webHist = [];
 const webFwd = [];
 let webLoadT = 0;
@@ -796,6 +880,8 @@ let browserFocus = false;
 function panelCanvas(){ return q(web, '.wcanvas'); }
 function setPanelTextureMode(on){
   panelTexOn = !!on;
+  if (!panelTexOn && web && web.userData && web.userData.curveMesh) web.userData.curveMesh.visible = false;
+  if (panelTexOn && web) updateCurveMesh(web);
   const c = panelCanvas(), f = q(web, '.wf'), tip = q(web, '.wtip');
   if (c) c.style.display = on ? 'block' : 'none';
   if (f) f.style.display = on ? 'none' : 'block';
@@ -1533,7 +1619,8 @@ const acts = {
     const nb = nativeBridge();
     if (nb){ try { nb.browserClose(); } catch {} }
     try { setPanelTextureMode(false); } catch {}
-    web.element.hidden = true;
+    hidePanelVisual(web);
+    disposePanelMesh(web);
 const mapsPanel = makePanel(`
   <div class="wbar"><b style="margin-right:auto;padding-left:6px">Maps</b>
     <button class="btn-x" data-act="mapsClose" title="Close" aria-label="Close">×</button></div>
@@ -1667,7 +1754,13 @@ mapsPanel.element.hidden = true;
   slotClose: e => {
     const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
     const o = map[e.dataset.slot];
-    if (o) o.element.hidden = true;
+    if (o){ hidePanelVisual(o); disposePanelMesh(o); }
+    /* If this slot was showing live web, hide web too */
+    if (window._activeSlot === e.dataset.slot){
+      hidePanelVisual(web);
+      try { setPanelTextureMode(false); } catch {}
+      window._activeSlot = null;
+    }
   },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
@@ -1689,7 +1782,7 @@ mapsPanel.element.hidden = true;
   tutClose: () => { if (tutorial){ tutorial.element.hidden = true; try { localStorage.setItem('skv-tut','0'); } catch {} } },
   tutShow: () => { if (tutorial){ tutorial.element.hidden = false; front(tutorial, 0.2, -0.4); } },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.2'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.3'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2324,8 +2417,11 @@ function applyDefaultWorkspace(){
     o.userData.rot = { x: 0, y: yaw * 0.35 };
     o.rotation.y = o.userData.rot.y;
     o.rotation.x = 0;
-    setSurfaceMode(o, 'curved', CURV);
-    o.element.hidden = false;
+    /* Phase 12.3: CSS3D curved pose without empty black WebGL mesh */
+    o.userData.surface = { type: 'flat', curvature: CURV }; /* visual curve via yaw; mesh only when live web */
+    if (o.element){ o.element.style.opacity = '1'; o.element.hidden = false; }
+    o.visible = true;
+    if (o.userData.curveMesh) o.userData.curveMesh.visible = false;
   }
 
   /* ChatGPT left — angled in */
@@ -2374,7 +2470,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.2'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.3'); } catch {}
   toast('Triple curved monitors · Claude center');
   saveLayout();
 }
@@ -2442,7 +2538,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.2'){
+  if (ver !== '12.3'){
     applyDefaultWorkspace();
     return false;
   }
@@ -2620,10 +2716,13 @@ function loop(now){
   /* Phase 10.6: sync Three visibility with DOM hidden to cut CSS3D cost */
   for (let i = 0; i < panels.length; i++){
     const o = panels[i];
-    const vis = o.element && !o.element.hidden;
+    const vis = !!(o.element && !o.element.hidden);
     if (o.visible !== vis) o.visible = vis;
-    if (o.userData && o.userData.surface && o.userData.surface.type === 'curved' && vis)
-      updateCurveMesh(o);
+    if (o.userData && o.userData.curveMesh && !vis) o.userData.curveMesh.visible = false;
+    if (vis) updateCurveMesh(o);
+    /* Phase 12.3: never leave faded CSS3D */
+    if (o.element && o.element.style.opacity && o.element.style.opacity !== '1' && o.element.style.opacity !== '')
+      o.element.style.opacity = '1';
   }
   gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
   rafFrames++;
