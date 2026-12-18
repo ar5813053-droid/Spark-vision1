@@ -193,40 +193,70 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .slotUrl{font-size:11px;opacity:.55}
 .slotPreview.live .slotStatus{color:#5ee0ff}
 
-/* Phase 12.4.5 UI refinement */
-.wbar{margin-bottom:6px;gap:6px;flex-wrap:nowrap;overflow:hidden}
+/* Phase 12.4.6 UI refinement */
+.wbar{margin-bottom:4px;gap:4px;flex-wrap:nowrap;overflow:hidden;background:transparent}
 .wlinks{display:none !important}
 .pctl{display:none !important}
 .rz{display:none !important}
 .rotH{display:none !important}
+/* Professional larger BR resize grip */
 .rz-br{
-  position:absolute;right:4px;bottom:4px;width:28px;height:28px;z-index:8;
-  border-radius:8px 0 18px 0;
-  background:linear-gradient(135deg, transparent 40%, rgba(0,220,255,.45) 40%, rgba(0,220,255,.7));
-  border:1px solid rgba(0,220,255,.5);
-  pointer-events:auto;touch-action:none;
+  position:absolute;right:2px;bottom:2px;width:44px;height:44px;z-index:12;
+  border-radius:10px 0 20px 0;
+  background:
+    linear-gradient(135deg, transparent 52%, rgba(0,220,255,.25) 52%, rgba(0,220,255,.25) 58%, transparent 58%),
+    linear-gradient(135deg, transparent 64%, rgba(0,220,255,.4) 64%, rgba(0,220,255,.4) 70%, transparent 70%),
+    linear-gradient(135deg, transparent 76%, rgba(0,230,255,.75) 76%);
+  border:1px solid rgba(0,220,255,.55);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.25);
+  pointer-events:auto;touch-action:none;cursor:nwse-resize;
 }
-.rz-br:hover,.rz-br.hover{background:linear-gradient(135deg, transparent 40%, rgba(0,255,200,.7) 40%)}
-.abar{display:flex;gap:8px;align-items:center;justify-content:center;padding:6px 8px;flex-wrap:nowrap}
-.abar .dico{width:44px;height:44px;min-height:44px;border-radius:12px;padding:6px;font-size:16px}
-.abar .dico img{width:28px;height:28px}
+.rz-br:hover,.rz-br.hover{
+  background:
+    linear-gradient(135deg, transparent 52%, rgba(0,255,220,.35) 52%, rgba(0,255,220,.35) 58%, transparent 58%),
+    linear-gradient(135deg, transparent 64%, rgba(0,255,220,.5) 64%, rgba(0,255,220,.5) 70%, transparent 70%),
+    linear-gradient(135deg, transparent 76%, rgba(0,255,220,.9) 76%);
+}
+/* Compact single-row App Bar — content-sized, no empty pad */
+.abarp.panel{
+  width:auto !important;
+  min-width:0 !important;
+  padding:6px 8px !important;
+  background:rgba(10,14,20,.55) !important;
+  border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 8px 28px rgba(0,0,0,.35);
+}
+.abar{
+  display:inline-flex;gap:6px;align-items:center;justify-content:flex-start;
+  padding:0;margin:0;flex-wrap:nowrap;width:max-content;background:transparent;
+}
+.abar .dico{
+  width:40px;height:40px;min-height:40px;min-width:40px;border-radius:12px;
+  padding:5px;font-size:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+}
+.abar .dico img{width:26px;height:26px}
 .morePop{
-  position:absolute;left:50%;bottom:110%;transform:translateX(-50%);
-  width:min(340px,92vw);max-height:280px;overflow-y:auto;
-  background:rgba(12,16,24,.94);border:1px solid rgba(0,220,255,.35);
-  border-radius:16px;padding:10px;display:none;z-index:20;
-  box-shadow:0 12px 40px rgba(0,0,0,.55);
+  position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);
+  width:min(320px,90vw);max-height:260px;overflow-y:auto;
+  background:rgba(10,14,20,.92);border:1px solid rgba(0,220,255,.35);
+  border-radius:14px;padding:8px;display:none;z-index:20;
+  box-shadow:0 12px 36px rgba(0,0,0,.5);
 }
-.morePop.open{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.morePop.open{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .morePop button{
-  display:flex;flex-direction:column;align-items:center;gap:4px;
+  display:flex;flex-direction:column;align-items:center;gap:3px;
   background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
-  border-radius:12px;padding:8px 4px;color:#e8f7ff;font-size:11px;min-height:64px;
+  border-radius:12px;padding:8px 4px;color:#e8f7ff;font-size:10px;min-height:60px;
 }
-.morePop button img{width:28px;height:28px;object-fit:contain}
-.kbKeys .key{min-width:36px;min-height:40px;font-size:15px;padding:6px}
-.kbKeys .key.wide{min-width:120px}
-.kbp{padding:8px !important}
+.morePop button img{width:26px;height:26px;object-fit:contain}
+.kbKeys .key{min-width:34px;min-height:38px;font-size:14px;padding:5px}
+.kbKeys .key.wide{min-width:110px}
+/* Selective transparency — wrappers only */
+.kbp.panel,.manp.panel,.tutp.panel{background:rgba(12,16,22,.5) !important}
+.kbp .wbar,.abarp .grab{background:transparent}
+.slotPreview{background:transparent}
+.panel .grab{background:transparent}
+.webp.panel .wbar{background:transparent}
 
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -979,7 +1009,14 @@ function kbHandle(k){
   renderKeyboard();
 }
 
-function front(o, yOff = 0, yaw = 0){ showPanelVisual(o); toggleMenu(false); const d = fwd().applyAxisAngle(UP, yaw); d.y += yOff; place(o, d.normalize(), o.userData.dist); updateCurveMesh(o); }
+function front(o, yOff = 0, yaw = 0){
+  /* Never front() the four workspace monitors — that collapses layout */
+  const mons = [monClaude, monChatGPT, monGrok, monGitHub];
+  if (mons.indexOf(o) >= 0){ showPanelVisual(o); return; }
+  showPanelVisual(o); toggleMenu(false);
+  const d = fwd().applyAxisAngle(UP, yaw); d.y += yOff;
+  place(o, d.normalize(), o.userData.dist); updateCurveMesh(o);
+}
 const webHist = [];
 const webFwd = [];
 let webLoadT = 0;
@@ -2014,29 +2051,24 @@ const acts = {
     toast(NOTIF.dnd ? 'Do Not Disturb on' : 'Do Not Disturb off');
   },
   slotFocus: e => {
-    const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
-    const o = map[e.dataset.slot];
+    const map = MFSM.map();
+    const key = e.dataset.slot;
+    const o = map[key];
     if (!o) return;
-    const focusGen = (window._focusGen = (window._focusGen || 0) + 1);
-    const beforeSnap = snapshotWorkspace('pre-focus');
-    /* Snapshot independent world poses — never call front/place during focus */
-    Object.keys(map).forEach(k => { if (map[k]) lockPanelXform(map[k], 'pre-focus'); });
+    o.userData._userHidden = false; /* Open clears intentional close */
+    MFSM.gen++;
+    const myGen = MFSM.gen;
+    /* Capture poses BEFORE any browser open side effects */
+    MFSM.captureAll();
     if (appBar) lockPanelXform(appBar, 'pre-focus');
     if (kb) lockPanelXform(kb, 'pre-focus');
 
-    const prev = window._activeSlot;
-    if (prev && prev !== e.dataset.slot){
-      const prevO = map[prev];
-      if (prevO){
-        restoreLockedXform(prevO);
-        prevO.userData._focusHidden = false;
-        showPanelVisual(prevO);
-        const box = prevO.element.querySelector('.wbox');
-        if (box) box.style.visibility = '';
-        const st = prevO.element.querySelector('.slotStatus');
-        if (st) st.textContent = 'Select to open';
-        prevO.element.querySelector('.slotPreview')?.classList.remove('live');
-      }
+    /* Clear previous active preview chrome */
+    if (MFSM.active && MFSM.active !== key && map[MFSM.active]){
+      const prevO = map[MFSM.active];
+      const st = prevO.element.querySelector('.slotStatus');
+      if (st) st.textContent = 'Select to open';
+      prevO.element.querySelector('.slotPreview')?.classList.remove('live');
     }
 
     const url = o.userData.homeUrl;
@@ -2048,86 +2080,53 @@ const acts = {
         nb.openBrowser(url);
       } catch (err) { console.warn(err); }
     } else {
-      /* iframe fallback — do not use openWeb() (may toast/front other panels) */
       try {
         setPanelTextureMode(false, { bringFront: false });
         openWebIframe(url, true);
-        showPanelVisual(web);
       } catch (err) { console.warn(err); }
     }
 
-    if (focusGen !== window._focusGen) return; /* stale async guard */
+    if (myGen !== MFSM.gen) return;
 
-    /* Restore every monitor pose from pre-focus snapshot (blocks row collapse) */
-    Object.keys(map).forEach(k => { if (map[k]) restoreLockedXform(map[k]); });
+    MFSM.active = key;
+    window._activeSlot = key;
+    SWM.activeId = panelIdOf(o);
+    setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
+    /* Deterministic enforce: restore all poses + visibility rules */
+    MFSM.enforce();
     if (appBar) restoreLockedXform(appBar);
     if (kb) restoreLockedXform(kb);
-
-    /* Live web at focused slot pose; hide only that slot */
-    web.position.copy(o.position);
-    web.quaternion.copy(o.quaternion);
-    web.userData.dist = o.userData.dist;
-    web.userData.rot = Object.assign({}, o.userData.rot || { x: 0, y: 0, z: 0 });
-    setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
-    o.userData._focusHidden = true;
-    hidePanelVisual(o);
-    showPanelVisual(web);
-
-    /* CRITICAL: force all non-focused monitors visible */
-    Object.keys(map).forEach(k => {
-      const m = map[k];
-      if (!m || k === e.dataset.slot) return;
-      m.userData._focusHidden = false;
-      showPanelVisual(m);
-      const box = m.element.querySelector('.wbox');
-      if (box) box.style.visibility = '';
-    });
 
     const st = o.element.querySelector('.slotStatus');
     if (st) st.textContent = 'Live';
     o.element.querySelector('.slotPreview')?.classList.add('live');
-
-    window._activeSlot = e.dataset.slot;
-    SWM.activeId = panelIdOf(o);
-    assertWorkspaceStable(beforeSnap, snapshotWorkspace('post-focus'), [o.userData.panelId, 'panel_web'], 'slotFocus');
-    logMonitorFocusState('slotFocus');
+    MFSM.log('slotFocus');
+    /* Re-enforce briefly to defeat async native callbacks */
+    setTimeout(() => { if (myGen === MFSM.gen) MFSM.enforce(); }, 50);
+    setTimeout(() => { if (myGen === MFSM.gen) MFSM.enforce(); }, 200);
     toast(o.userData.slotTitle);
   },
   slotClose: e => {
-    const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
-    const o = map[e.dataset.slot];
-    const before = snapshotWorkspace('pre-close');
-    /* Lock every other panel so close cannot drift them */
-    Object.keys(map).forEach(k => { if (map[k] && map[k] !== o) lockPanelXform(map[k], 'pre-close'); });
-    if (appBar) lockPanelXform(appBar, 'pre-close');
-    if (kb) lockPanelXform(kb, 'pre-close');
+    const map = MFSM.map();
+    const key = e.dataset.slot;
+    const o = map[key];
+    MFSM.captureAll();
     if (o){
-      const box = o.element.querySelector('.wbox');
-      if (box) box.style.visibility = '';
+      o.userData._userHidden = true; /* intentional user close */
       const st = o.element.querySelector('.slotStatus');
       if (st) st.textContent = 'Select to open';
       o.element.querySelector('.slotPreview')?.classList.remove('live');
-      o.userData._focusHidden = false;
-      hidePanelVisual(o); /* user-closed: stay hidden */
     }
-    if (window._activeSlot === e.dataset.slot){
-      hidePanelVisual(web);
-      try { setPanelTextureMode(false, { bringFront: false }); } catch {}
+    if (MFSM.active === key){
+      MFSM.active = null;
       window._activeSlot = null;
       SWM.activeId = null;
+      try { setPanelTextureMode(false, { bringFront: false }); } catch {}
     }
-    Object.keys(map).forEach(k => {
-      if (!map[k]) return;
-      restoreLockedXform(map[k]);
-      if (map[k] !== o){
-        map[k].userData._focusHidden = false;
-        showPanelVisual(map[k]);
-      }
-    });
-    if (appBar) restoreLockedXform(appBar);
-    if (kb) restoreLockedXform(kb);
-    assertWorkspaceStable(before, snapshotWorkspace('post-close'), o ? [o.userData.panelId, 'panel_web'] : ['panel_web'], 'slotClose');
-    logMonitorFocusState('slotClose');
+    MFSM.captureAll();
+    MFSM.enforce();
+    /* closed panel stays hidden via _userHidden */
+    MFSM.log('slotClose');
   },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
@@ -2155,7 +2154,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.5'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.6'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2701,6 +2700,97 @@ function panelIdOf(o){
   return null;
 }
 
+
+/* ===== Phase 12.4.6 Monitor Focus State Machine =====
+   Authoritative poses for the four workspace monitors.
+   Focus never mutates sibling poses. Visibility: only active slot is focus-hidden. */
+const MFSM = {
+  active: null, /* monC | monL | monR | monGH */
+  gen: 0,
+  poses: Object.create(null), /* slotKey -> {x,y,z, qx,qy,qz,qw, dist, rot, userHidden} */
+  map(){ return { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub }; },
+  captureAll(){
+    const map = this.map();
+    Object.keys(map).forEach(k => {
+      const o = map[k]; if (!o) return;
+      this.poses[k] = {
+        x: o.position.x, y: o.position.y, z: o.position.z,
+        qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
+        dist: o.userData.dist,
+        rot: Object.assign({}, o.userData.rot || { x:0, y:0, z:0 }),
+        userHidden: !!(o.userData._userHidden)
+      };
+    });
+  },
+  applyPose(k){
+    const o = this.map()[k]; const P = this.poses[k];
+    if (!o || !P) return;
+    o.position.set(P.x, P.y, P.z);
+    o.quaternion.set(P.qx, P.qy, P.qz, P.qw);
+    o.userData.dist = P.dist;
+    o.userData.rot = Object.assign({}, P.rot);
+    syncCurveMeshXform(o);
+  },
+  enforce(){
+    const map = this.map();
+    Object.keys(map).forEach(k => {
+      const o = map[k]; if (!o) return;
+      this.applyPose(k);
+      if (k === this.active){
+        o.userData._focusHidden = true;
+        if (o.element) o.element.hidden = true;
+        o.visible = false;
+      } else if (!o.userData._userHidden){
+        o.userData._focusHidden = false;
+        if (o.element){
+          o.element.hidden = false;
+          o.element.style.opacity = '1';
+          const box = o.element.querySelector('.wbox');
+          if (box) box.style.visibility = '';
+        }
+        o.visible = true;
+      }
+    });
+    /* Live web only at active slot */
+    if (this.active && map[this.active] && web){
+      const P = this.poses[this.active];
+      if (P){
+        web.position.set(P.x, P.y, P.z);
+        web.quaternion.set(P.qx, P.qy, P.qz, P.qw);
+        web.userData.dist = P.dist;
+      }
+      if (web.element){ web.element.hidden = false; web.element.style.opacity = '1'; }
+      web.visible = true;
+    } else if (web){
+      if (web.element) web.element.hidden = true;
+      web.visible = false;
+    }
+    this.assertVisible();
+  },
+  assertVisible(){
+    const map = this.map();
+    Object.keys(map).forEach(k => {
+      const o = map[k]; if (!o) return;
+      if (k === this.active) return;
+      if (o.userData._userHidden) return;
+      if (o.element && o.element.hidden){
+        console.warn('[MFSM] unrelated monitor was hidden — restoring', k);
+        o.element.hidden = false; o.visible = true;
+      }
+    });
+  },
+  log(reason){
+    const map = this.map();
+    const parts = Object.keys(map).map(k => {
+      const o = map[k]; if (!o) return k+':null';
+      return k+'{h='+!!(o.element&&o.element.hidden)+' fh='+!!o.userData._focusHidden+
+        ' p='+o.position.x.toFixed(0)+','+o.position.y.toFixed(0)+','+o.position.z.toFixed(0)+'}';
+    });
+    console.log('[MFSM]', reason, 'active='+this.active, parts.join(' | '));
+  }
+};
+
+
 function logMonitorFocusState(reason){
   const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
   const rows = Object.keys(map).map(k => {
@@ -2736,7 +2826,7 @@ function captureWorkspaceLocals(){
     const local = wp.applyMatrix4(inv);
     SWM.locals[id] = {
       lx: local.x, ly: local.y, lz: local.z,
-      rx: o.rotation.x, ry: o.rotation.y, rz: o.rotation.z,
+      qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
       dist: o.userData.dist,
       w: o.userData.panelW, h: o.userData.panelH
     };
@@ -2748,13 +2838,19 @@ function applyWorkspaceLocals(){
   root.updateMatrixWorld(true);
   Object.keys(SWM.locals).forEach(id => {
     const o = panelById(id); if (!o) return;
+    if (o.userData && o.userData._dragLock) return;
     const L = SWM.locals[id];
     const local = new THREE.Vector3(L.lx, L.ly, L.lz);
     const world = local.applyMatrix4(root.matrixWorld);
     o.position.copy(world);
-    o.rotation.set(L.rx || 0, L.ry || 0, L.rz || 0);
+    /* Do not smash quaternion with absolute Euler — breaks upright facing */
+    if (L.qx != null){
+      o.quaternion.set(L.qx, L.qy, L.qz, L.qw);
+    }
     if (L.dist) o.userData.dist = L.dist;
   });
+  /* After Fixed apply, re-assert monitor focus visibility/poses */
+  try { if (typeof MFSM !== 'undefined' && MFSM.active) MFSM.enforce(); } catch {}
 }
 
 function panelById(id){
@@ -2786,15 +2882,22 @@ function updateWorkspaceRoot(){
 }
 /** Match live web to focused slot pose. Never mutates other panels. */
 function syncLiveWebToActiveSlot(){
-  if (!window._activeSlot || !web) return;
-  if (web.userData && web.userData._dragLock) return;
-  const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
-  const o = map[window._activeSlot];
-  if (!o || !o.element || o.element.hidden) return;
-  web.position.copy(o.position);
-  web.quaternion.copy(o.quaternion);
-  web.userData.dist = o.userData.dist;
-  if (o.userData.rot) web.userData.rot = Object.assign({}, o.userData.rot);
+  if (!web || web.userData && web.userData._dragLock) return;
+  const key = (typeof MFSM !== 'undefined' && MFSM.active) || window._activeSlot;
+  if (!key) return;
+  const P = (typeof MFSM !== 'undefined' && MFSM.poses[key]) ? MFSM.poses[key] : null;
+  if (P){
+    web.position.set(P.x, P.y, P.z);
+    web.quaternion.set(P.qx, P.qy, P.qz, P.qw);
+    web.userData.dist = P.dist;
+  } else {
+    const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
+    const o = map[key];
+    if (!o) return;
+    web.position.copy(o.position);
+    web.quaternion.copy(o.quaternion);
+    web.userData.dist = o.userData.dist;
+  }
   if (!web.element.hidden) updateCurveMesh(web);
 }
 function setFixedMode(on){
@@ -2969,7 +3072,7 @@ function applyDefaultWorkspace(){
 
   /* App bar just below monitors */
   if (typeof appBar !== 'undefined'){
-    setPanelSize(appBar, 480, 56);
+    setPanelSize(appBar, 420, 52);
     const d = f.clone().add(new THREE.Vector3(0, -0.38, 0)).normalize();
     place(appBar, d, 1080);
     appBar.element.hidden = false;
@@ -2997,7 +3100,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.5'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.6'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -3013,6 +3116,7 @@ function applyDefaultWorkspace(){
     });
   } catch (e) { console.warn(e); }
   toast('Workspace ready · upright monitors');
+  try { MFSM.captureAll(); MFSM.active = null; } catch {}
   saveLayout();
 }
 
@@ -3098,7 +3202,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.5'){
+  if (ver !== '12.4.6'){
     applyDefaultWorkspace();
     return false;
   }
