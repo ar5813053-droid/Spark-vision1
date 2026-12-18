@@ -192,6 +192,42 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .slotStatus{font-size:13px;opacity:.85}
 .slotUrl{font-size:11px;opacity:.55}
 .slotPreview.live .slotStatus{color:#5ee0ff}
+
+/* Phase 12.4.5 UI refinement */
+.wbar{margin-bottom:6px;gap:6px;flex-wrap:nowrap;overflow:hidden}
+.wlinks{display:none !important}
+.pctl{display:none !important}
+.rz{display:none !important}
+.rotH{display:none !important}
+.rz-br{
+  position:absolute;right:4px;bottom:4px;width:28px;height:28px;z-index:8;
+  border-radius:8px 0 18px 0;
+  background:linear-gradient(135deg, transparent 40%, rgba(0,220,255,.45) 40%, rgba(0,220,255,.7));
+  border:1px solid rgba(0,220,255,.5);
+  pointer-events:auto;touch-action:none;
+}
+.rz-br:hover,.rz-br.hover{background:linear-gradient(135deg, transparent 40%, rgba(0,255,200,.7) 40%)}
+.abar{display:flex;gap:8px;align-items:center;justify-content:center;padding:6px 8px;flex-wrap:nowrap}
+.abar .dico{width:44px;height:44px;min-height:44px;border-radius:12px;padding:6px;font-size:16px}
+.abar .dico img{width:28px;height:28px}
+.morePop{
+  position:absolute;left:50%;bottom:110%;transform:translateX(-50%);
+  width:min(340px,92vw);max-height:280px;overflow-y:auto;
+  background:rgba(12,16,24,.94);border:1px solid rgba(0,220,255,.35);
+  border-radius:16px;padding:10px;display:none;z-index:20;
+  box-shadow:0 12px 40px rgba(0,0,0,.55);
+}
+.morePop.open{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.morePop button{
+  display:flex;flex-direction:column;align-items:center;gap:4px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+  border-radius:12px;padding:8px 4px;color:#e8f7ff;font-size:11px;min-height:64px;
+}
+.morePop button img{width:28px;height:28px;object-fit:contain}
+.kbKeys .key{min-width:36px;min-height:40px;font-size:15px;padding:6px}
+.kbKeys .key.wide{min-width:120px}
+.kbp{padding:8px !important}
+
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -392,23 +428,15 @@ function makePanel(html, w, cls, dist){
 }
 function attachPanelChrome(o){
   const el = o.element;
-  if (el.querySelector('.rz')) return;
-  for (const e of ['l','r','t','b']){
-    const h = document.createElement('div');
-    h.className = 'rz ' + e;
-    h.dataset.edge = e;
-    h.dataset.act = 'panelResize';
-    h._obj = o;
-    el.appendChild(h);
-  }
-  for (const side of ['l','r']){
-    const h = document.createElement('div');
-    h.className = 'rotH ' + side;
-    h.dataset.side = side;
-    h.dataset.act = 'panelRotEdge';
-    h._obj = o;
-    el.appendChild(h);
-  }
+  if (el.querySelector('.rz-br')) return;
+  /* Phase 12.4.5: single bottom-right drag resize handle (no +/- , no edge strips) */
+  const h = document.createElement('div');
+  h.className = 'rz-br';
+  h.dataset.edge = 'br';
+  h.dataset.act = 'panelResize';
+  h.title = 'Drag to resize';
+  h._obj = o;
+  el.appendChild(h);
 }
 function setPanelSize(o, w, h){
   const r = o.userData.resize || {};
@@ -606,14 +634,10 @@ const info = makePanel(`
   <p><b>Open palm, hold still</b> for the menu</p>`, 400, 'info');
 const web = makePanel(`
   <div class="wbar"><button data-act="wBack" title="Back">◀</button><button data-act="wFwd" title="Forward">▶</button><button data-act="wReload" title="Reload">↻</button><button data-act="wHome" title="Home">⌂</button>
-    <button data-act="rotL" data-p="web" title="Rotate left">↺</button><button data-act="rotR" data-p="web" title="Rotate right">↻</button>
-    <button data-act="tiltU" data-p="web" title="Tilt up">↥</button><button data-act="tiltD" data-p="web" title="Tilt down">↧</button>
-    <button data-act="rotReset" data-p="web" title="Reset rotation">⟲</button>
-    <button data-act="curveToggle" data-p="web" title="Flat/Curved">⌒</button>
-    <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button class="btn-x" data-act="wClose" title="Close" aria-label="Close">×</button></div>
-  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#0a0a0a;touch-action:none;pointer-events:auto;opacity:1"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
-  <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
-    .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
+    <span style="flex:1"></span>
+    <button class="btn-x" data-act="wClose" title="Close" aria-label="Close">×</button></div>
+  <a class="wOpen" hidden target="_blank" rel="noopener"></a>
+  <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#0a0a0a;touch-action:none;pointer-events:auto;opacity:1"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Loading browser…</div></div>`, 720, 'webp', 1300);
 web.element.hidden = true;
 
 
@@ -684,9 +708,12 @@ function renderAppBar(){
   const host = document.getElementById('abarInner') || q(appBar, '.abar');
   if (!host) return;
   host.innerHTML = '';
+  /* Primary strip: first few launcher apps + More + Settings */
+  const primary = LAUNCHER.items.slice(0, 5).map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon }));
   const items = [
     { name: 'Library', act: 'appManager' },
-    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon })),
+    ...primary,
+    { name: 'More', act: 'appMore' },
     { name: 'Settings', act: 'menu' }
   ];
   items.forEach(it => {
@@ -704,11 +731,53 @@ function renderAppBar(){
       img.draggable = false;
       b.appendChild(img);
     } else {
-      b.textContent = (it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•');
+      b.textContent = it.name === 'More' ? '•••' : ((it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•'));
     }
     host.appendChild(b);
   });
+  /* More popup anchored above App Bar */
+  let pop = host.parentElement && host.parentElement.querySelector('.morePop');
+  if (!pop){
+    pop = document.createElement('div');
+    pop.className = 'morePop';
+    pop.id = 'appMorePop';
+    (host.parentElement || host).appendChild(pop);
+  }
+  pop.innerHTML = '';
+  const all = [
+    { name: 'Library', act: 'appManager' },
+    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon })),
+    { name: 'Settings', act: 'menu' }
+  ];
+  all.forEach(it => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.act = it.act;
+    if (it.idx != null) b.dataset.idx = String(it.idx);
+    const src = logoFor(it.name);
+    if (src){
+      const img = document.createElement('img');
+      img.src = src; img.alt = ''; img.width = 28; img.height = 28;
+      b.appendChild(img);
+    } else {
+      const ic = document.createElement('span');
+      ic.textContent = (it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•');
+      ic.style.fontSize = '18px';
+      b.appendChild(ic);
+    }
+    const lab = document.createElement('span');
+    lab.textContent = it.name;
+    b.appendChild(lab);
+    b.addEventListener('click', () => { pop.classList.remove('open'); });
+    pop.appendChild(b);
+  });
 }
+function toggleAppMore(){
+  const pop = document.getElementById('appMorePop') || (appBar && appBar.element.querySelector('.morePop'));
+  if (!pop){ renderAppBar(); return toggleAppMore(); }
+  pop.classList.toggle('open');
+}
+
 
 
 const mapsPanel = makePanel(`
@@ -1245,7 +1314,7 @@ function openWeb(u, push = true){
       const cur = webHist[webHist.length - 1];
       if (cur !== resolved){ webHist.push(resolved); webFwd.length = 0; }
     }
-    q(web, '.wOpen').href = resolved;
+    try { const _wo = q(web, '.wOpen'); if (_wo) _wo.href = resolved; } catch {}
     try {
       setPanelTextureMode(true, { bringFront: false });
       bindPanelInput();
@@ -1271,7 +1340,7 @@ function openWebIframe(resolved, push){
   webLoadT = setTimeout(() => setWebLoading(false), 12000);
   f.onload = () => { setWebLoading(false); clearTimeout(webLoadT); };
   try { f.src = resolved; } catch { setWebLoading(false); }
-  q(web, '.wOpen').href = resolved;
+  try { const _wo = q(web, '.wOpen'); if (_wo) _wo.href = resolved; } catch {}
   const blockedHint = /google\.com|youtube\.com|youtu\.be|accounts\.|facebook\.|instagram\.|netflix\.|twitter\.|x\.com|tiktok\.|reddit\./i.test(resolved);
   toast(blockedHint
     ? 'Loading… If blank, that site blocks iframes — use the SK Vision Android app for full WebView, or Open in Chrome'
@@ -1948,10 +2017,12 @@ const acts = {
     const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
     const o = map[e.dataset.slot];
     if (!o) return;
-    /* Lock transforms of ALL monitors so open cannot move them */
+    const focusGen = (window._focusGen = (window._focusGen || 0) + 1);
+    const beforeSnap = snapshotWorkspace('pre-focus');
+    /* Snapshot independent world poses — never call front/place during focus */
     Object.keys(map).forEach(k => { if (map[k]) lockPanelXform(map[k], 'pre-focus'); });
-    lockPanelXform(appBar, 'pre-focus');
-    lockPanelXform(kb, 'pre-focus');
+    if (appBar) lockPanelXform(appBar, 'pre-focus');
+    if (kb) lockPanelXform(kb, 'pre-focus');
 
     const prev = window._activeSlot;
     if (prev && prev !== e.dataset.slot){
@@ -1968,7 +2039,6 @@ const acts = {
       }
     }
 
-    /* Open browser WITHOUT front()/place() — position applied after */
     const url = o.userData.homeUrl;
     const nb = nativeBridge();
     if (nb){
@@ -1978,35 +2048,49 @@ const acts = {
         nb.openBrowser(url);
       } catch (err) { console.warn(err); }
     } else {
-      openWeb(url);
+      /* iframe fallback — do not use openWeb() (may toast/front other panels) */
+      try {
+        setPanelTextureMode(false, { bringFront: false });
+        openWebIframe(url, true);
+        showPanelVisual(web);
+      } catch (err) { console.warn(err); }
     }
 
-    /* Re-assert every other panel pose (openWeb must not move them) */
-    Object.keys(map).forEach(k => {
-      if (map[k] && k !== e.dataset.slot) restoreLockedXform(map[k]);
-    });
-    restoreLockedXform(appBar); restoreLockedXform(kb);
-    restoreLockedXform(o);
+    if (focusGen !== window._focusGen) return; /* stale async guard */
 
-    /* Single-surface focus (Phase 12.4.4): live web replaces the slot visual entirely.
-       Hide the whole slot CSS3DObject so only one surface occupies this pose. */
+    /* Restore every monitor pose from pre-focus snapshot (blocks row collapse) */
+    Object.keys(map).forEach(k => { if (map[k]) restoreLockedXform(map[k]); });
+    if (appBar) restoreLockedXform(appBar);
+    if (kb) restoreLockedXform(kb);
+
+    /* Live web at focused slot pose; hide only that slot */
     web.position.copy(o.position);
     web.quaternion.copy(o.quaternion);
     web.userData.dist = o.userData.dist;
     web.userData.rot = Object.assign({}, o.userData.rot || { x: 0, y: 0, z: 0 });
-    setPanelSize(web, o.userData.panelW || 540, o.userData.panelH || 380);
-    /* Mark slot as focus-hidden (not user-closed) so we can restore later */
+    setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
     o.userData._focusHidden = true;
     hidePanelVisual(o);
     showPanelVisual(web);
+
+    /* CRITICAL: force all non-focused monitors visible */
+    Object.keys(map).forEach(k => {
+      const m = map[k];
+      if (!m || k === e.dataset.slot) return;
+      m.userData._focusHidden = false;
+      showPanelVisual(m);
+      const box = m.element.querySelector('.wbox');
+      if (box) box.style.visibility = '';
+    });
+
     const st = o.element.querySelector('.slotStatus');
     if (st) st.textContent = 'Live';
     o.element.querySelector('.slotPreview')?.classList.add('live');
 
     window._activeSlot = e.dataset.slot;
     SWM.activeId = panelIdOf(o);
-    snapXform(o, 'focus-slot');
-    snapXform(web, 'focus-web');
+    assertWorkspaceStable(beforeSnap, snapshotWorkspace('post-focus'), [o.userData.panelId, 'panel_web'], 'slotFocus');
+    logMonitorFocusState('slotFocus');
     toast(o.userData.slotTitle);
   },
   slotClose: e => {
@@ -2032,16 +2116,25 @@ const acts = {
       window._activeSlot = null;
       SWM.activeId = null;
     }
-    Object.keys(map).forEach(k => { if (map[k] && map[k] !== o) restoreLockedXform(map[k]); });
+    Object.keys(map).forEach(k => {
+      if (!map[k]) return;
+      restoreLockedXform(map[k]);
+      if (map[k] !== o){
+        map[k].userData._focusHidden = false;
+        showPanelVisual(map[k]);
+      }
+    });
     if (appBar) restoreLockedXform(appBar);
     if (kb) restoreLockedXform(kb);
     assertWorkspaceStable(before, snapshotWorkspace('post-close'), o ? [o.userData.panelId, 'panel_web'] : ['panel_web'], 'slotClose');
+    logMonitorFocusState('slotClose');
   },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
     launchAppItem(LAUNCHER.items[idx]);
   },
   appManager: () => openAppManager(),
+  appMore: () => toggleAppMore(),
   obEnableNotif: () => {
     const nb = nativeBridge();
     try { if (nb && nb.openNotificationAccessSettings) nb.openNotificationAccessSettings(); } catch {}
@@ -2062,7 +2155,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.4'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.5'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2395,7 +2488,7 @@ function pinchStart(size){
       panelGesture.dragAcc = 0;
       panelGesture.scrolling = false;
       panelGesture.downUv = { nx: uv.nx, ny: uv.ny };
-      try { front(web); } catch {}
+      /* Do not front(web) — repositions workspace (Phase 12.4.5) */
       sendBrowserPointer('down', uv.nx, uv.ny);
       lastPtr = { nx: uv.nx, ny: uv.ny };
       touchMark(uv);
@@ -2488,11 +2581,15 @@ function handle(dt){
   if (gestureMode === 'resize' && resizeState && pinching){
     const st = resizeState, dx = cur.x - st.x0, dy = cur.y - st.y0;
     let nw = st.w0, nh = st.h0;
-    if (st.edge === 'r') nw = st.w0 + dx * 1.2;
-    if (st.edge === 'l') nw = st.w0 - dx * 1.2;
-    if (st.edge === 'b') nh = st.h0 + dy * 1.2;
-    if (st.edge === 't') nh = st.h0 - dy * 1.2;
+    /* Bottom-right drag: right+down grows; keep panel origin (top-left) stable */
+    if (st.edge === 'br' || st.edge === 'r') nw = st.w0 + dx * 1.25;
+    if (st.edge === 'l') nw = st.w0 - dx * 1.25;
+    if (st.edge === 'br' || st.edge === 'b') nh = st.h0 + dy * 1.25;
+    if (st.edge === 't') nh = st.h0 - dy * 1.25;
+    const pos = st.o.position.clone();
     setPanelSize(st.o, nw, nh);
+    st.o.position.copy(pos); /* resize must not move panel center/origin in world */
+    syncCurveMeshXform(st.o);
   }
   if (gestureMode === 'rotate' && rotState && pinching){
     const st = rotState, dx = (cur.x - st.x0) * 0.004, dy = (cur.y - st.y0) * 0.003;
@@ -2604,6 +2701,18 @@ function panelIdOf(o){
   return null;
 }
 
+function logMonitorFocusState(reason){
+  const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
+  const rows = Object.keys(map).map(k => {
+    const o = map[k]; if (!o) return k + ':null';
+    const p = o.position;
+    return k + '{hid=' + !!(o.element && o.element.hidden) +
+      ' vis=' + !!o.visible +
+      ' fh=' + !!o.userData._focusHidden +
+      ' pos=' + p.x.toFixed(0) + ',' + p.y.toFixed(0) + ',' + p.z.toFixed(0) + '}';
+  });
+  console.log('[FOCUS]', reason, 'active=' + window._activeSlot, rows.join(' | '));
+}
 function ensureWorkspaceRoot(){
   /* Architecture B (Phase 12.4.4): panels remain direct children of scene.
      WorkspaceRoot is a pose reference only — panels are NOT parented under it.
@@ -2822,10 +2931,10 @@ function applyDefaultWorkspace(){
   /* Phase 12.2 layout version — continuous triple curved monitors */
   homeYaw = yawOf(flatFwd());
   const f = flatFwd();
-  const DIST = 1380;
-  const WMON = 540;   /* matching heights via panel CSS height */
-  const HM = 380;
-  const YAW = 0.48;   /* side panel yaw toward center */
+  const DIST = 1320;
+  const WMON = 680;   /* Phase 12.4.5 larger main monitors */
+  const HM = 460;
+  const YAW = 0.52;   /* side panel yaw toward center */
   const CURV = 0.58;
 
   /* Helper: place on arc, look toward camera origin */
@@ -2844,12 +2953,12 @@ function applyDefaultWorkspace(){
   /* ChatGPT left — angled in */
   placeMonitor(monChatGPT, YAW, 0.02, DIST, WMON);
   /* Claude center — primary */
-  placeMonitor(monClaude, 0, 0.02, DIST - 20, WMON + 40);
+  placeMonitor(monClaude, 0, 0.02, DIST - 30, WMON + 60);
   /* Grok right — angled in */
   placeMonitor(monGrok, -YAW, 0.02, DIST, WMON);
 
   /* GitHub upper front */
-  placeMonitor(monGitHub, 0, 0.42, DIST + 80, 460);
+  placeMonitor(monGitHub, 0, 0.48, DIST + 40, 560);
   /* Pitch as local offset only — re-apply through unified orientation API */
   monGitHub.userData.rot = { x: -0.08, y: 0, z: 0 };
   reorientPanel(monGitHub);
@@ -2860,22 +2969,22 @@ function applyDefaultWorkspace(){
 
   /* App bar just below monitors */
   if (typeof appBar !== 'undefined'){
-    setPanelSize(appBar, 620, 72);
-    const d = f.clone().add(new THREE.Vector3(0, -0.32, 0)).normalize();
-    place(appBar, d, 1100);
+    setPanelSize(appBar, 480, 56);
+    const d = f.clone().add(new THREE.Vector3(0, -0.38, 0)).normalize();
+    place(appBar, d, 1080);
     appBar.element.hidden = false;
     try { renderAppBar(); } catch {}
   }
 
   /* Keyboard below app bar */
-  setPanelSize(kb, 700, null);
-  place(kb, f.clone().add(new THREE.Vector3(0, -0.52, 0)).normalize(), 1000);
+  setPanelSize(kb, 560, null);
+  place(kb, f.clone().add(new THREE.Vector3(0, -0.58, 0)).normalize(), 980);
   kb.element.hidden = false;
   try { renderKeyboard(); } catch {}
 
   /* Spark AI compact above keyboard offset */
   if (sparkBar){
-    place(sparkBar, f.clone().add(new THREE.Vector3(0, -0.62, 0)).normalize(), 920);
+    place(sparkBar, f.clone().add(new THREE.Vector3(0, -0.68, 0)).normalize(), 900);
     sparkBar.element.hidden = localStorage.getItem('skv-sparkbar') === '0';
   }
 
@@ -2888,7 +2997,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.4'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.5'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -2950,7 +3059,7 @@ function restoreWorkspaceV12(){
 const LKEY = 'skv-layout-v1';
 let keepDraw = false; try { keepDraw = localStorage.getItem('skv-keepdraw') === '1'; } catch {}
 const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan, tutorial, mapsPanel, monClaude, monChatGPT, monGrok, monGitHub, appBar};
-for (const o of panels) if (o !== vid) o.element.insertAdjacentHTML('beforeend', '<div class="pctl"><button data-act="pSmall" aria-label="Smaller">−</button><button data-act="pBig" aria-label="Bigger">+</button></div>');
+/* Phase 12.4.5: +/- removed — use bottom-right drag handle */
 let homeYaw = 0;
 const yawOf = v => Math.atan2(-v.x, -v.z);
 const rel = v => v.clone().applyAxisAngle(UP, -homeYaw).toArray().map(n => Math.round(n));
@@ -2989,7 +3098,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.4'){
+  if (ver !== '12.4.5'){
     applyDefaultWorkspace();
     return false;
   }
