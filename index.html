@@ -184,6 +184,14 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .abar{display:flex;gap:8px;align-items:center;overflow-x:auto;max-width:100%;padding:4px}
 .abar .dico{width:46px;height:46px;min-height:46px;border-radius:12px;flex-shrink:0;display:flex;align-items:center;justify-content:center;padding:6px;overflow:hidden}
 .abar .dico img{width:28px;height:28px;object-fit:contain;display:block}
+
+.slotPreview{height:320px;background:linear-gradient(160deg,rgba(24,32,52,.96),rgba(12,16,28,.96));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#e8f4ff;text-align:center;padding:16px}
+.slotLogo{width:56px;height:56px;object-fit:contain;border-radius:12px;background:rgba(255,255,255,.06)}
+.slotLogoFallback{width:56px;height:56px;border-radius:12px;background:#334155;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700}
+.slotName{font-size:18px;font-weight:700}
+.slotStatus{font-size:13px;opacity:.85}
+.slotUrl{font-size:11px;opacity:.55}
+.slotPreview.live .slotStatus{color:#5ee0ff}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -358,6 +366,7 @@ function updCam(){
     if (camera.quaternion.angleTo(qT) > 0.004) camera.quaternion.slerp(qT, 0.4);
   }
   camera.updateMatrixWorld();
+  if (typeof SWM !== 'undefined' && SWM.fixed) updateWorkspaceRoot();
 }
 const tv = new THREE.Vector3();
 function scrOf(v){ tv.copy(v).project(camera); return [(tv.x + 1) / 2 * W, (1 - tv.y) / 2 * H, tv.z]; }
@@ -604,23 +613,32 @@ function logoFor(name){
 }
 
 /* Phase 12.2: triple-monitor browser slots (focus switches single native WebView) */
-function makeBrowserSlot(title, homeUrl, w, cls){
+function makeBrowserSlot(title, homeUrl, w, cls, panelId){
+  const logo = logoFor(title);
+  const logoHtml = logo
+    ? `<img class="slotLogo" src="${logo}" alt="" width="56" height="56"/>`
+    : `<div class="slotLogoFallback">${title[0] || '?'}</div>`;
   const o = makePanel(`
     <div class="wbar"><b style="margin-right:auto;padding-left:6px">${title}</b>
-      <button data-act="slotFocus" data-slot="${cls}">Focus</button>
+      <button data-act="slotFocus" data-slot="${cls}">Open</button>
       <button class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button></div>
-    <div class="wbox" style="height:320px;background:rgba(20,28,48,.92);display:flex;align-items:center;justify-content:center;color:#cfe8ff;font-size:15px">
-      <span class="slotHint">Pinch <b>Focus</b> for live browser · ${title}</span>
+    <div class="wbox slotPreview" data-slot="${cls}">
+      ${logoHtml}
+      <div class="slotName">${title}</div>
+      <div class="slotStatus">Select to open</div>
+      <div class="slotUrl">${homeUrl.replace(/^https?:\/\//,'').split('/')[0]}</div>
     </div>`, w, cls, 1400);
   o.userData.homeUrl = homeUrl;
   o.userData.slotTitle = title;
+  o.userData.panelId = panelId || ('panel_' + cls);
+  o.userData.isSlot = true;
   o.element.hidden = true;
   return o;
 }
-const monClaude = makeBrowserSlot('Claude', 'https://claude.ai/', 560, 'monC');
-const monChatGPT = makeBrowserSlot('ChatGPT', 'https://chatgpt.com/', 520, 'monL');
-const monGrok = makeBrowserSlot('Grok', 'https://grok.x.ai/', 520, 'monR');
-const monGitHub = makeBrowserSlot('GitHub', 'https://github.com/', 480, 'monGH');
+const monClaude = makeBrowserSlot('Claude', 'https://claude.ai/', 560, 'monC', 'panel_claude');
+const monChatGPT = makeBrowserSlot('ChatGPT', 'https://chatgpt.com/', 520, 'monL', 'panel_chatgpt');
+const monGrok = makeBrowserSlot('Grok', 'https://grok.x.ai/', 520, 'monR', 'panel_grok');
+const monGitHub = makeBrowserSlot('GitHub', 'https://github.com/', 480, 'monGH', 'panel_github');
 
 const appBar = makePanel(`
   <div class="grab"></div>
@@ -878,7 +896,8 @@ let resizeState = null; /* { o, edge, startX, startY, w0, h0 } */
 let rotState = null;
 let browserFocus = false;
 function panelCanvas(){ return q(web, '.wcanvas'); }
-function setPanelTextureMode(on){
+function setPanelTextureMode(on, opts){
+  opts = opts || {};
   panelTexOn = !!on;
   if (!panelTexOn && web && web.userData && web.userData.curveMesh) web.userData.curveMesh.visible = false;
   if (panelTexOn && web) updateCurveMesh(web);
@@ -886,8 +905,15 @@ function setPanelTextureMode(on){
   if (c) c.style.display = on ? 'block' : 'none';
   if (f) f.style.display = on ? 'none' : 'block';
   if (tip) tip.style.display = on ? 'none' : '';
-  if (on){ front(web); browserFocus = true; bindPanelInput(); }
-  else browserFocus = false;
+  /* Phase 12.4: do not call front(web) — that snaps panel to camera and steals layout */
+  if (on){
+    if (opts.bringFront) front(web);
+    else showPanelVisual(web);
+    browserFocus = true;
+    bindPanelInput();
+  } else {
+    browserFocus = false;
+  }
 }
 let panelPaintBusy = false, lastPanelB64 = '';
 let lastPaintWall = 0;
@@ -1737,29 +1763,64 @@ mapsPanel.element.hidden = true;
     const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
     const o = map[e.dataset.slot];
     if (!o) return;
+    /* Phase 12.4: never move other panels or steal transforms.
+       Single live WebView is parented visually ONTO the focused slot only. */
+    const prev = window._activeSlot;
+    if (prev && prev !== e.dataset.slot){
+      const prevO = map[prev];
+      if (prevO){
+        showPanelVisual(prevO);
+        const st = prevO.element.querySelector('.slotStatus');
+        if (st) st.textContent = 'Select to open';
+        prevO.element.querySelector('.slotPreview')?.classList.remove('live');
+      }
+    }
     openWeb(o.userData.homeUrl);
-    /* Align live native browser with this monitor frame */
-    web.position.copy(o.position);
-    web.quaternion.copy(o.quaternion);
-    web.userData.dist = o.userData.dist;
-    web.userData.rot = Object.assign({}, o.userData.rot || {});
-    web.userData.surface = Object.assign({}, o.userData.surface || { type: 'curved', curvature: 0.55 });
-    setPanelSize(web, o.userData.panelW || 540, o.userData.panelH || 380);
-    updateCurveMesh(web);
-    web.element.hidden = false;
-    o.element.hidden = true; /* avoid double frame */
+    /* Place live web AT the focused panel pose WITHOUT mutating the slot's stored transform */
+    const saved = {
+      p: o.position.clone(),
+      q: o.quaternion.clone(),
+      dist: o.userData.dist,
+      rot: Object.assign({}, o.userData.rot || { x: o.rotation.x, y: o.rotation.y }),
+      w: o.userData.panelW, h: o.userData.panelH
+    };
+    web.position.copy(saved.p);
+    web.quaternion.copy(saved.q);
+    web.userData.dist = saved.dist;
+    web.userData.rot = saved.rot;
+    web.rotation.x = saved.rot.x || 0;
+    web.rotation.y = saved.rot.y || 0;
+    setPanelSize(web, saved.w || 540, saved.h || 380);
+    showPanelVisual(web);
+    try { setPanelTextureMode(true); } catch {}
+    /* Slot stays as identity chrome behind / status live — keep position unchanged */
+    showPanelVisual(o);
+    const st = o.element.querySelector('.slotStatus');
+    if (st) st.textContent = 'Live · single browser surface';
+    o.element.querySelector('.slotPreview')?.classList.add('live');
+    /* Soft-hide slot body so live web is readable without destroying panel pose */
+    const box = o.element.querySelector('.wbox');
+    if (box) box.style.visibility = 'hidden';
     window._activeSlot = e.dataset.slot;
+    SWM.activeId = panelIdOf(o);
     toast(o.userData.slotTitle);
   },
   slotClose: e => {
     const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
     const o = map[e.dataset.slot];
-    if (o){ hidePanelVisual(o); disposePanelMesh(o); }
-    /* If this slot was showing live web, hide web too */
+    if (o){
+      const box = o.element.querySelector('.wbox');
+      if (box) box.style.visibility = '';
+      const st = o.element.querySelector('.slotStatus');
+      if (st) st.textContent = 'Select to open';
+      o.element.querySelector('.slotPreview')?.classList.remove('live');
+      hidePanelVisual(o);
+    }
     if (window._activeSlot === e.dataset.slot){
       hidePanelVisual(web);
       try { setPanelTextureMode(false); } catch {}
       window._activeSlot = null;
+      SWM.activeId = null;
     }
   },
   launchApp: e => {
@@ -1781,8 +1842,13 @@ mapsPanel.element.hidden = true;
   mapsShow: () => { if (mapsPanel){ mapsPanel.element.hidden = false; front(mapsPanel, 0.25); } },
   tutClose: () => { if (tutorial){ tutorial.element.hidden = true; try { localStorage.setItem('skv-tut','0'); } catch {} } },
   tutShow: () => { if (tutorial){ tutorial.element.hidden = false; front(tutorial, 0.2, -0.4); } },
+  toggleFixed: () => {
+    setFixedMode(!SWM.fixed);
+    const b = document.querySelector('[data-act="toggleFixed"]');
+    if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
+  },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.3'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2293,6 +2359,133 @@ function handle(dt){
 }
 
 
+
+/* ========== Phase 12.4 Spatial Window Manager + Fixed (head-follow) ========== */
+const SWM = {
+  fixed: false, /* Fixed ON = head follow */
+  root: null,   /* THREE.Group parent for head-follow */
+  activeId: null,
+  locals: {}    /* panelId -> { lx,ly,lz, rx,ry,rz, dist, w, h } in workspace-local space */
+};
+try { SWM.fixed = localStorage.getItem('skv-fixed') === '1'; } catch {}
+
+function panelIdOf(o){
+  if (!o) return null;
+  if (o.userData && o.userData.panelId) return o.userData.panelId;
+  if (o === web) return 'panel_web';
+  if (typeof monClaude !== 'undefined' && o === monClaude) return 'panel_claude';
+  if (typeof monChatGPT !== 'undefined' && o === monChatGPT) return 'panel_chatgpt';
+  if (typeof monGrok !== 'undefined' && o === monGrok) return 'panel_grok';
+  if (typeof monGitHub !== 'undefined' && o === monGitHub) return 'panel_github';
+  if (typeof appBar !== 'undefined' && o === appBar) return 'panel_appbar';
+  if (typeof kb !== 'undefined' && o === kb) return 'panel_keyboard';
+  return null;
+}
+
+function ensureWorkspaceRoot(){
+  if (SWM.root) return SWM.root;
+  SWM.root = new THREE.Group();
+  SWM.root.name = 'WorkspaceRoot';
+  scene.add(SWM.root);
+  return SWM.root;
+}
+
+/** Capture current world pose of managed panels into local workspace coords relative to root. */
+function captureWorkspaceLocals(){
+  const root = ensureWorkspaceRoot();
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const list = [monClaude, monChatGPT, monGrok, monGitHub, appBar, kb, sparkBar, web].filter(Boolean);
+  list.forEach(o => {
+    const id = panelIdOf(o); if (!id) return;
+    const wp = o.position.clone();
+    const local = wp.applyMatrix4(inv);
+    SWM.locals[id] = {
+      lx: local.x, ly: local.y, lz: local.z,
+      rx: o.rotation.x, ry: o.rotation.y, rz: o.rotation.z,
+      dist: o.userData.dist,
+      w: o.userData.panelW, h: o.userData.panelH
+    };
+  });
+}
+
+function applyWorkspaceLocals(){
+  const root = ensureWorkspaceRoot();
+  root.updateMatrixWorld(true);
+  Object.keys(SWM.locals).forEach(id => {
+    const o = panelById(id); if (!o) return;
+    const L = SWM.locals[id];
+    const local = new THREE.Vector3(L.lx, L.ly, L.lz);
+    const world = local.applyMatrix4(root.matrixWorld);
+    o.position.copy(world);
+    o.rotation.set(L.rx || 0, L.ry || 0, L.rz || 0);
+    if (L.dist) o.userData.dist = L.dist;
+  });
+}
+
+function panelById(id){
+  const map = {
+    panel_claude: typeof monClaude !== 'undefined' ? monClaude : null,
+    panel_chatgpt: typeof monChatGPT !== 'undefined' ? monChatGPT : null,
+    panel_grok: typeof monGrok !== 'undefined' ? monGrok : null,
+    panel_github: typeof monGitHub !== 'undefined' ? monGitHub : null,
+    panel_appbar: typeof appBar !== 'undefined' ? appBar : null,
+    panel_keyboard: typeof kb !== 'undefined' ? kb : null,
+    panel_web: typeof web !== 'undefined' ? web : null,
+    panel_spark: typeof sparkBar !== 'undefined' ? sparkBar : null
+  };
+  return map[id] || null;
+}
+
+/** When Fixed ON, root follows head (smoothed). When OFF, root identity at origin. */
+function updateWorkspaceRoot(){
+  const root = ensureWorkspaceRoot();
+  if (!SWM.fixed){
+    syncLiveWebToActiveSlot();
+    return;
+  }
+  root.position.copy(camera.position);
+  root.quaternion.copy(camera.quaternion);
+  applyWorkspaceLocals();
+  syncLiveWebToActiveSlot();
+}
+/** Keep single live WebView pose matched to focused slot without mutating slot identity. */
+function syncLiveWebToActiveSlot(){
+  if (!window._activeSlot || !web) return;
+  const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
+  const o = map[window._activeSlot];
+  if (!o || o.element.hidden) return;
+  web.position.copy(o.position);
+  web.quaternion.copy(o.quaternion);
+  web.userData.dist = o.userData.dist;
+  if (!web.element.hidden) updateCurveMesh(web);
+}
+
+function setFixedMode(on){
+  if (on === SWM.fixed) return;
+  if (on){
+    /* Enter head-follow: capture current relative layout into locals with root at camera */
+    const root = ensureWorkspaceRoot();
+    root.position.copy(camera.position);
+    root.quaternion.copy(camera.quaternion);
+    root.updateMatrixWorld(true);
+    captureWorkspaceLocals();
+    SWM.fixed = true;
+  } else {
+    /* Leave head-follow: freeze current world positions, reset root */
+    applyWorkspaceLocals();
+    const root = ensureWorkspaceRoot();
+    root.position.set(0,0,0);
+    root.quaternion.identity();
+    SWM.fixed = false;
+    /* Re-capture as pure world locals for consistency */
+    captureWorkspaceLocals();
+  }
+  try { localStorage.setItem('skv-fixed', SWM.fixed ? '1' : '0'); } catch {}
+  toast(SWM.fixed ? 'Fixed ON — workspace follows view' : 'Fixed OFF — world anchored');
+}
+
+
 /* ========== Phase 12: launcher, onboarding, default workspace ========== */
 const LAUNCHER_KEY = 'skv-launcher-v1';
 const LAUNCHER_DEFAULTS = [
@@ -2470,7 +2663,19 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.3'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4'); } catch {}
+  if (web) web.userData.panelId = 'panel_web';
+  if (appBar) appBar.userData.panelId = 'panel_appbar';
+  if (kb) kb.userData.panelId = 'panel_keyboard';
+  if (sparkBar) sparkBar.userData.panelId = 'panel_spark';
+  try {
+    ensureWorkspaceRoot();
+    if (SWM.fixed){
+      SWM.root.position.copy(camera.position);
+      SWM.root.quaternion.copy(camera.quaternion);
+    }
+    captureWorkspaceLocals();
+  } catch (e) { console.warn(e); }
   toast('Triple curved monitors · Claude center');
   saveLayout();
 }
@@ -2529,7 +2734,9 @@ function saveLayout(){
     L.objs = objects.map(o => ({k: o.userData.kind, p: rel(o.position), s: +o.scale.x.toFixed(2), r: [+o.rotation.x.toFixed(2), +o.rotation.y.toFixed(2)]}));
     const keyOf = o => Object.keys(NAMED).find(k => NAMED[k] === o);
     L.strokes = !keepDraw ? [] : strokes.slice(-80).map(s => s.panel ? {c: s.c, on: keyOf(s.panel), pts: s.pts.map(v => v.toArray().map(n => Math.round(n)))} : {c: s.c, pts: s.pts.map(rel)});
+    L.fixed = !!SWM.fixed;
     localStorage.setItem(LKEY, JSON.stringify(L));
+    try { if (SWM.fixed) captureWorkspaceLocals(); } catch {}
   } catch (e) { console.warn('saveLayout', e); }
 }
 function restoreLayout(){
@@ -2538,7 +2745,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.3'){
+  if (ver !== '12.4'){
     applyDefaultWorkspace();
     return false;
   }
@@ -2998,8 +3205,19 @@ $('#go').addEventListener('click', async () => {
   setTimeout(() => {
     try { restoreLayout(); } catch (e) { console.warn(e); try { applyDefaultWorkspace(); } catch {} }
     renderDock();
+    try { renderAppBar(); } catch {}
     showOnboardIfNeeded();
     hideSplash();
+    const fb = document.querySelector('[data-act="toggleFixed"]');
+    if (fb) fb.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
+    if (SWM.fixed){
+      try {
+        ensureWorkspaceRoot();
+        SWM.root.position.copy(camera.position);
+        SWM.root.quaternion.copy(camera.quaternion);
+        captureWorkspaceLocals();
+      } catch {}
+    }
     setInterval(() => { try { saveLayout(); } catch {} }, 15000);
   }, 500);
   document.addEventListener('visibilitychange', () => {
