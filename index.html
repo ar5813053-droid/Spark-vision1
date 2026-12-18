@@ -160,6 +160,25 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .ncard .nt{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ncard .nm{font-size:12px;opacity:.9;max-height:2.6em;overflow:hidden}
 .ncard.dismissing{opacity:0;transform:translateX(40px)}
+
+/* Phase 12 */
+#onboard{position:fixed;inset:0;z-index:40;background:rgba(6,8,16,.92);display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:auto}
+#onboard[hidden]{display:none}
+#onboard .ob{max-width:420px;background:rgba(18,22,36,.95);border:1.5px solid rgba(120,160,255,.4);border-radius:18px;padding:22px;color:#eef6ff}
+#onboard h1{margin:0 0 10px;font-size:20px;color:#5ee0ff}
+#onboard p{margin:0 0 10px;font-size:14px;line-height:1.45;opacity:.92}
+#onboard .obBtns{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+#onboard button{min-height:48px;padding:0 16px}
+#splash{position:fixed;inset:0;z-index:35;background:#070a12;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9ecbff;pointer-events:none;transition:opacity .35s}
+#splash[hidden]{display:none}
+#splash b{font-size:28px;color:#5ee0ff;margin-bottom:8px}
+#dock{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;display:flex;align-items:center;gap:8px;padding:8px 12px;background:rgba(10,12,22,.72);border:1.5px solid rgba(120,160,255,.35);border-radius:999px;pointer-events:auto;max-width:96vw;overflow-x:auto}
+#dock .dico{width:48px;height:48px;min-height:48px;border-radius:14px;padding:0;font-size:20px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#fff;flex-shrink:0}
+#dock .dico img{width:28px;height:28px;object-fit:contain}
+#dock .dadd{background:rgba(94,224,255,.15);border-color:#5ee0ff;color:#5ee0ff;font-size:26px}
+.btn-x{width:44px;height:44px;min-height:44px;min-width:44px;padding:0;border-radius:50%;background:rgba(200,40,50,.85)!important;border:1.5px solid rgba(255,120,130,.7)!important;color:#fff!important;font-size:22px;line-height:1;font-weight:700}
+.btn-x:hover,.btn-x.hover{background:rgba(255,50,60,.95)!important}
+.panel.manp #sparkManualBody,.panel.tutp .tutBody{max-height:340px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -174,6 +193,20 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
 <div class="tbar" id="flatBar" hidden><span style="align-self:center;padding:0 8px;font-weight:600">Touch mode: tap inside the player with your finger</span><button data-act="flatOff" class="kgo">Done</button></div>
+    <div id="splash"><b>Spark Vision</b><span>Starting…</span></div>
+    <div id="onboard" hidden>
+      <div class="ob">
+        <h1>Notification Access</h1>
+        <p>Spark Vision can show your phone notifications as floating cards in VR.</p>
+        <p>Content is processed <b>only on this device</b>. Nothing is uploaded. You can revoke access anytime in Android Settings.</p>
+        <p class="obStatus" style="opacity:.8">Status: checking…</p>
+        <div class="obBtns">
+          <button type="button" class="kgo" data-act="obEnableNotif">Enable Notification Access</button>
+          <button type="button" data-act="obSkipNotif">Skip for now</button>
+        </div>
+      </div>
+    </div>
+    <div id="dock" aria-label="Apps launcher"></div>
     <div id="notifStack" aria-live="polite"></div>
     <div id="toast"></div>
   <div id="ring" hidden></div>
@@ -485,11 +518,17 @@ const web = makePanel(`
     <button data-act="tiltU" data-p="web" title="Tilt up">↥</button><button data-act="tiltD" data-p="web" title="Tilt down">↧</button>
     <button data-act="rotReset" data-p="web" title="Reset rotation">⟲</button>
     <button data-act="curveToggle" data-p="web" title="Flat/Curved">⌒</button>
-    <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button data-act="wClose">Close</button></div>
+    <a class="btn wOpen" target="_blank" rel="noopener">Open in Chrome</a><button data-act="flat" data-p="web">👆 Touch</button><button class="btn-x" data-act="wClose" title="Close" aria-label="Close">×</button></div>
   <div class="wbox"><div class="wload" hidden>Loading…</div><canvas class="wcanvas" width="1280" height="720" style="position:relative;z-index:3;width:100%;height:100%;display:none;background:#111;touch-action:none;pointer-events:auto"></canvas><iframe class="wf" referrerpolicy="no-referrer" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe><div class="wtip">Blank page? Use SK Vision Android app for live in-panel Chromium, or Open in Chrome.</div></div>
   <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
     .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
 web.element.hidden = true;
+const mapsPanel = makePanel(`
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Maps</b>
+    <button class="btn-x" data-act="mapsClose" title="Close" aria-label="Close">×</button></div>
+  <div class="wbox" style="height:360px"><iframe class="mf" src="https://maps.google.com/maps?q=Coimbatore&output=embed" style="width:100%;height:100%;border:0;border-radius:12px" loading="lazy"></iframe></div>`, 560, 'mapp', 1450);
+mapsPanel.element.hidden = true;
+
 const KROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
 const kb = makePanel(`<div class="kout"><span class="ktext"></span><i class="kcar"></i></div>
   ${KROWS.map(r => `<div class="krow">${[...r].map(c => `<button class="key" data-act="key" data-k="${c}">${c}</button>`).join('')}</div>`).join('')}
@@ -983,16 +1022,35 @@ const sparkBar = makePanel(`
     <button type="button" class="sparkBtn mic" id="sparkMic" data-act="sparkAi" title="Voice">🎤</button>
     <button type="button" class="sparkBtn" data-act="sparkManual" title="Commands">📖</button>
     <button type="button" class="sparkBtn" data-act="gameMode" title="Pause hand tracking">⏸</button>
-    <button type="button" class="sparkBtn danger" data-act="sparkHideBar" title="Hide bar">✕</button>
+    <button type="button" class="btn-x" data-act="sparkHideBar" title="Hide bar" aria-label="Close">×</button>
   </div>`, 420, 'sparkp', 900);
 sparkBar.element.hidden = false;
 
 const sparkMan = makePanel(`
   <div class="grab"></div>
   <div class="wbar"><b style="margin-right:auto;padding-left:6px">Spark AI Manual</b>
-    <button data-act="sparkCloseManual">Close</button></div>
+    <button class="btn-x" data-act="sparkCloseManual" title="Close" aria-label="Close">×</button></div>
   <div id="sparkManualBody" style="max-height:340px;overflow:auto;padding:4px 2px"></div>`, 440, 'manp', 1100);
 sparkMan.element.hidden = true;
+
+const tutorial = makePanel(`
+  <div class="grab"></div>
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Tutorial</b>
+    <button class="btn-x" data-act="tutClose" title="Close" aria-label="Close">×</button></div>
+  <div class="tutBody" style="max-height:360px;overflow-y:auto;padding:8px;font-size:14px;line-height:1.45;touch-action:pan-y">
+    <p><b>Hand tracking</b> — keep your hand in front of the back camera.</p>
+    <p><b>Pinch</b> thumb + index to click.</p>
+    <p><b>Scroll</b> pinch and drag on page content.</p>
+    <p><b>Move window</b> pinch the title/grab bar and drag.</p>
+    <p><b>Resize</b> pinch the edge handles on the sides/top/bottom.</p>
+    <p><b>Rotate</b> use ↺ ↻ on the browser bar or side rotation handles.</p>
+    <p><b>Curve</b> press ⌒ on the browser bar for a curved monitor.</p>
+    <p><b>Apps</b> use the bottom dock; + adds websites.</p>
+    <p><b>Spark AI</b> mic listens for voice commands.</p>
+    <p><b>Notifications</b> swipe a card to dismiss.</p>
+  </div>`, 400, 'tutp', 1250);
+tutorial.element.hidden = true;
+
 
 function tickClock(){
   const d = new Date();
@@ -1329,7 +1387,13 @@ const acts = {
     const nb = nativeBridge();
     if (nb){ try { nb.browserClose(); } catch {} }
     try { setPanelTextureMode(false); } catch {}
-    web.element.hidden = true; setWebLoading(false);
+    web.element.hidden = true;
+const mapsPanel = makePanel(`
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Maps</b>
+    <button class="btn-x" data-act="mapsClose" title="Close" aria-label="Close">×</button></div>
+  <div class="wbox" style="height:360px"><iframe class="mf" src="https://maps.google.com/maps?q=Coimbatore&output=embed" style="width:100%;height:100%;border:0;border-radius:12px" loading="lazy"></iframe></div>`, 560, 'mapp', 1450);
+mapsPanel.element.hidden = true;
+ setWebLoading(false);
   },
   ytHere: () => front(vid),
   ytBrowse: () => { openWeb('https://m.youtube.com/'); },
@@ -1440,6 +1504,30 @@ const acts = {
     NOTIF.dnd = !NOTIF.dnd;
     toast(NOTIF.dnd ? 'Do Not Disturb on' : 'Do Not Disturb off');
   },
+  launchApp: e => {
+    const idx = parseInt(e.dataset.idx, 10);
+    launchAppItem(LAUNCHER.items[idx]);
+  },
+  appManager: () => openAppManager(),
+  obEnableNotif: () => {
+    const nb = nativeBridge();
+    try { if (nb && nb.openNotificationAccessSettings) nb.openNotificationAccessSettings(); } catch {}
+    toast('Enable Spark Vision, then return here');
+    setTimeout(updateOnboardStatus, 800);
+  },
+  obSkipNotif: () => {
+    try { localStorage.setItem('skv-notif-skip', '1'); } catch {}
+    const ob = document.getElementById('onboard'); if (ob) ob.hidden = true;
+  },
+  mapsClose: () => { if (mapsPanel) mapsPanel.element.hidden = true; },
+  mapsShow: () => { if (mapsPanel){ mapsPanel.element.hidden = false; front(mapsPanel, 0.25); } },
+  tutClose: () => { if (tutorial){ tutorial.element.hidden = true; try { localStorage.setItem('skv-tut','0'); } catch {} } },
+  tutShow: () => { if (tutorial){ tutorial.element.hidden = false; front(tutorial, 0.2, -0.4); } },
+  restoreDefaultWorkspace: () => {
+    try { localStorage.removeItem(LKEY); } catch {}
+    applyDefaultWorkspace();
+    toast('Default workspace restored');
+  },
   exitMode: () => setMode('ui'),
   sparkAi: () => {
     const nb = sparkNative();
@@ -1460,14 +1548,16 @@ const acts = {
   sparkManual: () => { sparkOpenManual(); },
   sparkCloseManual: () => sparkCloseManual(),
   sparkHideBar: () => {
-    if (typeof sparkBar !== 'undefined' && sparkBar) sparkBar.element.hidden = true;
-    toast('Bar hidden — Menu → Spark AI bar');
+    if (typeof sparkBar !== 'undefined' && sparkBar){
+      sparkBar.element.hidden = true;
+      try { localStorage.setItem('skv-sparkbar', '0'); } catch {}
+    }
   },
   sparkShowBar: () => {
     if (typeof sparkBar !== 'undefined' && sparkBar){
       sparkBar.element.hidden = false;
-      front(sparkBar, -0.35);
-      toast('Spark AI bar');
+      front(sparkBar, -0.28);
+      try { localStorage.setItem('skv-sparkbar', '1'); } catch {}
     }
   },
   inputDiag: () => {
@@ -1944,10 +2034,177 @@ function handle(dt){
   return hands.map(h => h[8]);   // fingertips, for the pop game
 }
 
+
+/* ========== Phase 12: launcher, onboarding, default workspace ========== */
+const LAUNCHER_KEY = 'skv-launcher-v1';
+const LAUNCHER_DEFAULTS = [
+  { id: 'yt', name: 'YouTube', icon: '▶', url: 'https://m.youtube.com/', action: 'yt' },
+  { id: 'chrome', name: 'Chrome', icon: '🌐', url: 'https://www.google.com/', action: 'web' },
+  { id: 'gpt', name: 'ChatGPT', icon: '💬', url: 'https://chatgpt.com/', action: 'web' },
+  { id: 'grok', name: 'Grok', icon: '✦', url: 'https://grok.x.ai/', action: 'web' },
+  { id: 'claude', name: 'Claude', icon: '◈', url: 'https://claude.ai/', action: 'web' },
+  { id: 'gh', name: 'GitHub', icon: '⌥', url: 'https://github.com/', action: 'web' },
+  { id: 'gem', name: 'Gemini', icon: '✧', url: 'https://gemini.google.com/', action: 'web' },
+  { id: 'maps', name: 'Maps', icon: '🗺', url: 'https://maps.google.com/maps?q=Coimbatore&output=embed', action: 'web' },
+  { id: 'stocks', name: 'Stocks', icon: '📈', url: '', action: 'stocks' }
+];
+const LAUNCHER = { items: [] };
+try {
+  const raw = localStorage.getItem(LAUNCHER_KEY);
+  LAUNCHER.items = raw ? JSON.parse(raw) : LAUNCHER_DEFAULTS.map(x => ({...x}));
+  if (!Array.isArray(LAUNCHER.items) || !LAUNCHER.items.length) LAUNCHER.items = LAUNCHER_DEFAULTS.map(x => ({...x}));
+} catch { LAUNCHER.items = LAUNCHER_DEFAULTS.map(x => ({...x})); }
+
+function saveLauncher(){
+  try { localStorage.setItem(LAUNCHER_KEY, JSON.stringify(LAUNCHER.items)); } catch {}
+}
+function renderDock(){
+  const dock = document.getElementById('dock'); if (!dock) return;
+  dock.innerHTML = '';
+  LAUNCHER.items.forEach((it, idx) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'dico'; b.title = it.name;
+    b.dataset.act = 'launchApp'; b.dataset.idx = String(idx);
+    b.textContent = it.icon || '●';
+    dock.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'dico dadd'; add.title = 'Add app';
+  add.dataset.act = 'appManager'; add.textContent = '+';
+  dock.appendChild(add);
+}
+
+function openAppManager(){
+  const names = LAUNCHER.items.map((it,i) => `${i+1}. ${it.name}`).join('\n');
+  const url = prompt('Add website URL (or leave blank to remove by index)\nCurrent:\n' + names, 'https://');
+  if (url === null) return;
+  if (!url.trim()){
+    const idx = parseInt(prompt('Index to remove (1-based)', '1'), 10) - 1;
+    if (idx >= 0 && idx < LAUNCHER.items.length){ LAUNCHER.items.splice(idx, 1); saveLauncher(); renderDock(); toast('Removed'); }
+    return;
+  }
+  let u = url.trim();
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  const name = prompt('Shortcut name', u.replace(/^https?:\/\//,'').split('/')[0]) || 'App';
+  LAUNCHER.items.push({ id: 'c' + Date.now(), name, icon: '★', url: u, action: 'web' });
+  saveLauncher(); renderDock(); toast('Added ' + name);
+}
+
+function launchAppItem(it){
+  if (!it) return;
+  if (it.action === 'yt' || /youtube\.com|youtu\.be/i.test(it.url || '')){
+    const id = parseId(it.url || '');
+    if (id){ loadYT(id); front(vid); }
+    else { openWeb(it.url || 'https://m.youtube.com/'); front(web); }
+    return;
+  }
+  if (it.action === 'stocks'){ front(stocks); return; }
+  openWeb(it.url || 'https://www.google.com/');
+  front(web);
+}
+
+function notifAccessEnabled(){
+  try {
+    const nb = nativeBridge();
+    if (nb && typeof nb.notificationAccessEnabled === 'function') return !!nb.notificationAccessEnabled();
+  } catch {}
+  return false;
+}
+function updateOnboardStatus(){
+  const el = document.querySelector('#onboard .obStatus');
+  if (!el) return;
+  el.textContent = 'Status: ' + (notifAccessEnabled() ? 'Enabled' : 'Not enabled');
+}
+function showOnboardIfNeeded(){
+  const skip = localStorage.getItem('skv-notif-skip') === '1';
+  const enabled = notifAccessEnabled();
+  const ob = document.getElementById('onboard');
+  if (!ob) return;
+  if (enabled || skip){ ob.hidden = true; return; }
+  updateOnboardStatus();
+  ob.hidden = false;
+}
+function hideSplash(){
+  const s = document.getElementById('splash');
+  if (!s) return;
+  s.style.opacity = '0';
+  setTimeout(() => { s.hidden = true; }, 400);
+}
+
+/** First-launch spatial desktop */
+function applyDefaultWorkspace(){
+  homeYaw = yawOf(flatFwd());
+  const f = flatFwd();
+  /* YouTube front large */
+  setPanelSize(vid, 820, null);
+  place(vid, f.clone().add(new THREE.Vector3(0, 0.05, 0)).normalize(), 1500);
+  setSurfaceMode(vid, 'curved', 0.5);
+  vid.element.hidden = false;
+  /* Chrome / browser left */
+  setPanelSize(web, 640, null);
+  place(web, f.clone().applyAxisAngle(UP, 0.85).add(new THREE.Vector3(0, 0, 0)).normalize(), 1400);
+  setSurfaceMode(web, 'curved', 0.45);
+  web.element.hidden = false;
+  openWeb('https://www.google.com/');
+  /* Stocks right */
+  setPanelSize(stocks, 560, null);
+  place(stocks, f.clone().applyAxisAngle(UP, -0.85).normalize(), 1400);
+  setSurfaceMode(stocks, 'curved', 0.45);
+  stocks.element.hidden = false;
+  /* Maps upper-front via browser URL when focused; position web-like helper on maps use */
+  if (typeof mapsPanel !== 'undefined' && mapsPanel){
+    place(mapsPanel, f.clone().add(new THREE.Vector3(0, 0.35, 0)).normalize(), 1550);
+    setSurfaceMode(mapsPanel, 'curved', 0.4);
+    mapsPanel.element.hidden = false;
+  }
+  /* Keyboard below */
+  place(kb, f.clone().add(new THREE.Vector3(0, -0.38, 0)).normalize(), 1100);
+  kb.element.hidden = false;
+  /* Spark AI bar above dock */
+  if (sparkBar){
+    place(sparkBar, f.clone().add(new THREE.Vector3(0, -0.48, 0)).normalize(), 950);
+    sparkBar.element.hidden = localStorage.getItem('skv-sparkbar') === '0';
+  }
+  /* Tutorial upper-right */
+  if (typeof tutorial !== 'undefined' && tutorial){
+    place(tutorial, f.clone().applyAxisAngle(UP, -0.55).add(new THREE.Vector3(0, 0.28, 0)).normalize(), 1300);
+    tutorial.element.hidden = localStorage.getItem('skv-tut') === '0';
+  }
+  /* Hide non-essentials */
+  if (info) info.element.hidden = true;
+  toast('Welcome — pinch icons on the dock to open apps');
+  saveLayout();
+}
+
+function restoreWorkspaceV12(){
+  homeYaw = yawOf(flatFwd());
+  let L = null; try { L = JSON.parse(localStorage.getItem(LKEY) || 'null'); } catch {}
+  if (!L || !L.panels){
+    applyDefaultWorkspace();
+    return false;
+  }
+  for (const [k, v] of Object.entries(L.panels)){
+    const o = NAMED[k]; if (!o || !v || !v.p) continue;
+    o.userData.dist = v.d || o.userData.dist;
+    o.position.copy(abs(v.p));
+    o.element.hidden = !!v.h;
+    if (v.w) setPanelSize(o, v.w, v.hh || null);
+    if (v.rot){ o.userData.rot = v.rot; o.rotation.x = v.rot.x || 0; o.rotation.y = v.rot.y || 0; }
+    else o.lookAt(0, 0, 0);
+    if (v.surface){ o.userData.surface = v.surface; updateCurveMesh(o); }
+  }
+  if (L.web){ try { openWeb(L.web); } catch {} }
+  if (L.yt && L.yt !== ytId) try { loadYT(L.yt); } catch {}
+  if (L.launcher && Array.isArray(L.launcher)) { LAUNCHER.items = L.launcher; saveLauncher(); }
+  renderDock();
+  return true;
+}
+
+
 /* ---------- remember layout (saved on this phone) ---------- */
 const LKEY = 'skv-layout-v1';
 let keepDraw = false; try { keepDraw = localStorage.getItem('skv-keepdraw') === '1'; } catch {}
-const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan};
+const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan, tutorial, mapsPanel};
 for (const o of panels) if (o !== vid) o.element.insertAdjacentHTML('beforeend', '<div class="pctl"><button data-act="pSmall" aria-label="Smaller">−</button><button data-act="pBig" aria-label="Bigger">+</button></div>');
 let homeYaw = 0;
 const yawOf = v => Math.atan2(-v.x, -v.z);
@@ -1955,18 +2212,33 @@ const rel = v => v.clone().applyAxisAngle(UP, -homeYaw).toArray().map(n => Math.
 const abs = a => new THREE.Vector3().fromArray(a).applyAxisAngle(UP, homeYaw);
 function saveLayout(){
   try {
-    const L = {world, yt: ytId, web: webHist[webHist.length - 1] || '', st: q(stocks, '.stf').getAttribute('src') || '', panels: {}, objs: [], strokes: []};
-    for (const [k, o] of Object.entries(NAMED)) L.panels[k] = {p: rel(o.position), d: Math.round(o.userData.dist), h: !!o.element.hidden};
+    const L = {
+      v: 12, world, yt: ytId, web: webHist[webHist.length - 1] || '',
+      st: (q(stocks, '.stf') && q(stocks, '.stf').getAttribute('src')) || '',
+      panels: {}, objs: [], strokes: [], launcher: LAUNCHER.items, firstDone: true
+    };
+    for (const [k, o] of Object.entries(NAMED)){
+      if (!o) continue;
+      L.panels[k] = {
+        p: rel(o.position), d: Math.round(o.userData.dist || 1200), h: !!o.element.hidden,
+        w: o.userData.panelW || null, hh: o.userData.panelH || null,
+        rot: o.userData.rot || { x: o.rotation.x, y: o.rotation.y },
+        surface: o.userData.surface || { type: 'flat', curvature: 0 }
+      };
+    }
     L.objs = objects.map(o => ({k: o.userData.kind, p: rel(o.position), s: +o.scale.x.toFixed(2), r: [+o.rotation.x.toFixed(2), +o.rotation.y.toFixed(2)]}));
     const keyOf = o => Object.keys(NAMED).find(k => NAMED[k] === o);
     L.strokes = !keepDraw ? [] : strokes.slice(-80).map(s => s.panel ? {c: s.c, on: keyOf(s.panel), pts: s.pts.map(v => v.toArray().map(n => Math.round(n)))} : {c: s.c, pts: s.pts.map(rel)});
     localStorage.setItem(LKEY, JSON.stringify(L));
-  } catch {}
+  } catch (e) { console.warn('saveLayout', e); }
 }
 function restoreLayout(){
   homeYaw = yawOf(flatFwd());
   let L = null; try { L = JSON.parse(localStorage.getItem(LKEY) || 'null'); } catch {}
-  if (!L){ layout(); toast('Pinch Play to start, then tap 🔊 (bottom left) for sound'); return false; }
+  renderDock();
+  if (!L || !L.panels){ applyDefaultWorkspace(); return false; }
+  return restoreWorkspaceV12();
+  /* legacy path below unused when v12 present */
   for (const [k, v] of Object.entries(L.panels || {})){
     const o = NAMED[k]; if (!o || !v.p) continue;
     o.userData.dist = v.d || o.userData.dist; o.position.copy(abs(v.p)); o.lookAt(0, 0, 0); o.element.hidden = !!v.h;
@@ -2220,14 +2492,36 @@ function sparkOpenManual(){
     if (nb && nb.sparkManualHtml) body = nb.sparkManualHtml() || '';
   } catch {}
   if (!body) body = '<p>Open the APK build to load the live command list from CommandRegistry.</p>';
-  box.innerHTML = '<h2>Spark AI</h2><p style="opacity:.85;margin:0 0 8px">Tap the mic on the floating bar and speak a command. Speech services may use the network depending on your device.</p>' + body;
+  box.innerHTML = '<h2>Spark AI commands</h2><p style="opacity:.85;margin:0 0 8px">Tap the mic and speak. Pinch-drag to scroll this list.</p>' + body;
+  box.style.maxHeight = '340px';
+  box.style.overflowY = 'auto';
+  box.style.touchAction = 'pan-y';
   sparkMan.element.hidden = false;
   front(sparkMan, 0.05, 0.25);
   sparkState.manualOpen = true;
-  sparkWaveDraw();
+  try { sparkWaveDraw(); } catch {}
 }
 function sparkCloseManual(){
   if (sparkMan) sparkMan.element.hidden = true;
+
+const tutorial = makePanel(`
+  <div class="grab"></div>
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Tutorial</b>
+    <button class="btn-x" data-act="tutClose" title="Close" aria-label="Close">×</button></div>
+  <div class="tutBody" style="max-height:360px;overflow-y:auto;padding:8px;font-size:14px;line-height:1.45;touch-action:pan-y">
+    <p><b>Hand tracking</b> — keep your hand in front of the back camera.</p>
+    <p><b>Pinch</b> thumb + index to click.</p>
+    <p><b>Scroll</b> pinch and drag on page content.</p>
+    <p><b>Move window</b> pinch the title/grab bar and drag.</p>
+    <p><b>Resize</b> pinch the edge handles on the sides/top/bottom.</p>
+    <p><b>Rotate</b> use ↺ ↻ on the browser bar or side rotation handles.</p>
+    <p><b>Curve</b> press ⌒ on the browser bar for a curved monitor.</p>
+    <p><b>Apps</b> use the bottom dock; + adds websites.</p>
+    <p><b>Spark AI</b> mic listens for voice commands.</p>
+    <p><b>Notifications</b> swipe a card to dismiss.</p>
+  </div>`, 400, 'tutp', 1250);
+tutorial.element.hidden = true;
+
   sparkState.manualOpen = false;
 }
 
@@ -2376,7 +2670,7 @@ $('#go').addEventListener('click', async () => {
       : (err && err.name === 'NotFoundError')
         ? 'No camera found. Use a phone with a rear camera.'
         : 'Camera blocked. Open this site over HTTPS in Chrome (Android) or Safari and allow camera access.';
-    st(msg); $('#go').disabled = false; return;
+    st(msg); $('#go').disabled = false; hideSplash(); return;
   }
   st('Loading hand tracking (about 8 MB)…');
   try { await loadHands(st); } catch { toast('Hand tracking failed to load. Finger taps still work'); }
@@ -2392,7 +2686,19 @@ $('#go').addEventListener('click', async () => {
       if (cam.srcObject && cam.paused) cam.play().catch(() => {});
     }
   });
-  setTimeout(() => { restoreLayout(); setInterval(saveLayout, 3000); }, 450);
+  setTimeout(() => {
+    try { restoreLayout(); } catch (e) { console.warn(e); try { applyDefaultWorkspace(); } catch {} }
+    renderDock();
+    showOnboardIfNeeded();
+    hideSplash();
+    setInterval(() => { try { saveLayout(); } catch {} }, 15000);
+  }, 500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible'){
+      updateOnboardStatus();
+      if (notifAccessEnabled()){ const ob = document.getElementById('onboard'); if (ob) ob.hidden = true; }
+    }
+  });
   if (!motionOK) toast('Motion is off, so things will not stay put. Enable motion sensors if prompted.');
 });
 }
