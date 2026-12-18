@@ -427,18 +427,43 @@ function setPanelSize(o, w, h){
 }
 function rotatePanel(o, dy, dx){
   if (!o) return;
-  o.userData.rot = o.userData.rot || { y: 0, x: 0 };
-  o.userData.rot.y = Math.max(-1.2, Math.min(1.2, o.userData.rot.y + dy));
-  o.userData.rot.x = Math.max(-0.7, Math.min(0.7, o.userData.rot.x + (dx || 0)));
-  o.rotation.y = o.userData.rot.y;
-  o.rotation.x = o.userData.rot.x;
-  updateCurveMesh(o);
+  const before = snapshotWorkspace('pre-rot');
+  const pos = o.position.clone();
+  o.userData.rot = o.userData.rot || { y: 0, x: 0, z: 0 };
+  o.userData.rot.y = Math.max(-1.2, Math.min(1.2, (o.userData.rot.y || 0) + dy));
+  o.userData.rot.x = Math.max(-0.7, Math.min(0.7, (o.userData.rot.x || 0) + (dx || 0)));
+  /* orientation only — position frozen */
+  o.position.copy(pos);
+  reorientPanel(o);
+  o.position.copy(pos);
+  syncCurveMeshXform(o);
+  assertWorkspaceStable(before, snapshotWorkspace('post-rot'), [o.userData.panelId], 'rotate');
+  snapXform(o, 'rotate');
 }
 function resetPanelRot(o){
   if (!o) return;
-  o.userData.rot = { y: 0, x: 0 };
-  o.rotation.y = 0; o.rotation.x = 0;
-  updateCurveMesh(o);
+  const pos = o.position.clone();
+  o.userData.rot = { y: 0, x: 0, z: 0 };
+  o.position.copy(pos);
+  reorientPanel(o);
+  o.position.copy(pos);
+  syncCurveMeshXform(o);
+}
+function flipPanel(o){
+  if (!o) return;
+  const before = snapshotWorkspace('pre-flip');
+  const pos = o.position.clone();
+  o.userData.rot = o.userData.rot || { y: 0, x: 0, z: 0 };
+  o.userData.rot.y = (o.userData.rot.y || 0) + Math.PI;
+  /* normalize to [-PI, PI] */
+  while (o.userData.rot.y > Math.PI) o.userData.rot.y -= Math.PI * 2;
+  while (o.userData.rot.y < -Math.PI) o.userData.rot.y += Math.PI * 2;
+  o.position.copy(pos);
+  reorientPanel(o);
+  o.position.copy(pos);
+  syncCurveMeshXform(o);
+  assertWorkspaceStable(before, snapshotWorkspace('post-flip'), [o.userData.panelId], 'flip');
+  snapXform(o, 'flip');
 }
 /* Curved monitor: WebGL mesh with canvas texture; CSS3D remains for chrome when flat */
 function bendPlaneGeometry(geo, curvature, width){
@@ -538,8 +563,18 @@ function disposePanelMesh(o){
   /* keep curveTex if shared with live canvas — do not dispose panel canvas texture source */
 }
 function setSurfaceMode(o, type, curvature){
+  if (!o) return;
+  const before = snapshotWorkspace('pre-curve');
+  const pos = o.position.clone();
+  const quat = o.quaternion.clone();
   o.userData.surface = { type: type || 'flat', curvature: curvature != null ? curvature : (type === 'curved' ? 0.55 : 0) };
   updateCurveMesh(o);
+  /* invariant: curve must not move panel */
+  o.position.copy(pos);
+  o.quaternion.copy(quat);
+  syncCurveMeshXform(o);
+  assertWorkspaceStable(before, snapshotWorkspace('post-curve'), [o.userData.panelId], 'curve');
+  snapXform(o, 'curve');
   toast(type === 'curved' ? 'Curved monitor' : 'Flat monitor');
 }
 function panelContentUVCurved(o, sx, sy){
@@ -1317,34 +1352,107 @@ function tickClock(){
 }
 tickClock(); setInterval(tickClock, 5000);
 
-function place(o, dir, dist){
-  o.position.copy(dir).normalize().multiplyScalar(dist);
-  /* Face camera origin, then restore intentional panel rotation offsets if any */
-  o.lookAt(0, 0, 0);
-  const r = o.userData && o.userData.rot;
-  if (r){
-    if (r.x != null) o.rotation.x = r.x;
-    if (r.y != null) o.rotation.y = r.y;
-    if (r.z != null) o.rotation.z = r.z;
-  }
+/* ===== Phase 12.4.2 spatial transform system =====
+   Convention:
+   - World up = +Y
+   - Camera forward = -Z in camera space (Three.js)
+   - Panel faces user (horizontal look-toward camera, upright)
+   - userData.rot = local euler OFFSET after base facing (radians)
+   - userData.baseQuat = upright facing quaternion (no local rot)
+   - Position and orientation are independent operations
+*/
+function horizontalFwd(){
+  const f = fwd();
+  f.y = 0;
+  if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+  return f.normalize();
 }
-/** Snapshot transform for diagnostics / restore */
+function yawOfDir(v){ return Math.atan2(v.x, -v.z); }
+
+/** Upright orientation: panel faces toward world point, locked world-up (no roll). */
+function uprightFaceToward(o, targetPos){
+  const from = o.position;
+  const dir = new THREE.Vector3().subVectors(targetPos, from);
+  dir.y = 0;
+  if (dir.lengthSq() < 1e-8) dir.copy(horizontalFwd()).negate(); /* fallback */
+  dir.normalize();
+  /* Build basis: forward = dir (from panel to target), up = Y, right = up × forward */
+  const up = UP.clone();
+  const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+  if (right.lengthSq() < 1e-8){
+    right.set(1, 0, 0);
+  }
+  const trueUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+  const m = new THREE.Matrix4().makeBasis(right, trueUp, dir);
+  o.quaternion.setFromRotationMatrix(m);
+  /* CSS3D panels face -Z of object space toward viewer in Three CSS3D conventions:
+     lookAt-style often needs a π Y rotation so the front of the HTML faces the camera. */
+  o.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI));
+}
+
+function applyLocalRotOffset(o){
+  const r = o.userData.rot || { x: 0, y: 0, z: 0 };
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0), r.x || 0);
+  const qy = new THREE.Quaternion().setFromAxisAngle(UP, r.y || 0);
+  const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), r.z || 0);
+  /* offset applied in local space after base */
+  o.quaternion.multiply(qy).multiply(qx).multiply(qz);
+}
+
+/** Recompute base facing (toward world origin / camera) + local offsets. Does NOT move position. */
+function reorientPanel(o){
+  if (!o) return;
+  uprightFaceToward(o, new THREE.Vector3(0, o.position.y, 0)); /* face horizontal toward world origin */
+  o.userData.baseQuat = o.quaternion.clone();
+  applyLocalRotOffset(o);
+  syncCurveMeshXform(o);
+}
+
+function syncCurveMeshXform(o){
+  const mesh = o.userData && o.userData.curveMesh;
+  if (!mesh) return;
+  mesh.position.copy(o.position);
+  mesh.quaternion.copy(o.quaternion);
+}
+
+/** Place panel in world direction at distance; upright face; keep rot offsets. */
+function place(o, dir, dist){
+  const d = dir.clone();
+  d.y = d.y; /* allow slight vertical */
+  if (d.lengthSq() < 1e-8) d.copy(horizontalFwd());
+  d.normalize();
+  o.userData.dist = dist;
+  o.position.copy(d).multiplyScalar(dist);
+  reorientPanel(o);
+}
+
+/** Place relative to current head horizontal forward (startup / default layout). */
+function placeRelativeToView(o, yawOffset, yOffset, dist){
+  const f = horizontalFwd();
+  const d = f.clone().applyAxisAngle(UP, yawOffset || 0);
+  d.y = (yOffset || 0);
+  if (d.lengthSq() < 1e-8) d.copy(f);
+  d.normalize();
+  place(o, d, dist);
+}
+
 function snapXform(o, reason){
   if (!o) return;
-  const id = (o.userData && o.userData.panelId) || o.element?.className || '?';
+  const id = (o.userData && o.userData.panelId) || (o.element && o.element.className) || '?';
   const p = o.position, q = o.quaternion;
   console.log('[XFORM]', reason, id,
-    'pos', p.x.toFixed(1), p.y.toFixed(1), p.z.toFixed(1),
-    'quat', q.x.toFixed(3), q.y.toFixed(3), q.z.toFixed(3), q.w.toFixed(3),
-    'src', (o.userData && o.userData._xformSrc) || '-');
+    'pos', +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1),
+    'quat', +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3),
+    'fixed', !!(typeof SWM !== 'undefined' && SWM.fixed));
 }
 function lockPanelXform(o, reason){
   if (!o || !o.userData) return;
   o.userData._lockedXform = {
     pos: o.position.clone(),
     quat: o.quaternion.clone(),
-    rot: Object.assign({}, o.userData.rot || { x: o.rotation.x, y: o.rotation.y, z: o.rotation.z || 0 }),
-    dist: o.userData.dist
+    rot: Object.assign({}, o.userData.rot || { x: 0, y: 0, z: 0 }),
+    dist: o.userData.dist,
+    surface: o.userData.surface ? Object.assign({}, o.userData.surface) : null
   };
   o.userData._xformSrc = reason || 'lock';
 }
@@ -1355,8 +1463,43 @@ function restoreLockedXform(o){
   o.quaternion.copy(L.quat);
   o.userData.rot = Object.assign({}, L.rot);
   o.userData.dist = L.dist;
+  if (L.surface) o.userData.surface = Object.assign({}, L.surface);
+  syncCurveMeshXform(o);
   return true;
 }
+
+/** Workspace invariant: snapshot / assert other panels and WorkspaceRoot unchanged. */
+function snapshotWorkspace(tag){
+  const snap = { tag: tag || '', root: null, panels: {} };
+  if (typeof SWM !== 'undefined' && SWM.root){
+    snap.root = { pos: SWM.root.position.clone(), quat: SWM.root.quaternion.clone() };
+  }
+  panels.forEach(o => {
+    if (!o || !o.userData) return;
+    const id = o.userData.panelId || o.uuid;
+    snap.panels[id] = { pos: o.position.clone(), quat: o.quaternion.clone() };
+  });
+  return snap;
+}
+function assertWorkspaceStable(before, after, ignoreIds, op){
+  if (!before || !after) return;
+  ignoreIds = ignoreIds || [];
+  if (before.root && after.root){
+    if (before.root.pos.distanceTo(after.root.pos) > 0.5){
+      console.warn('[XFORM-INVARIANT] WorkspaceRoot moved during', op);
+    }
+  }
+  Object.keys(before.panels).forEach(id => {
+    if (ignoreIds.indexOf(id) >= 0) return;
+    const a = before.panels[id], b = after.panels[id];
+    if (!a || !b) return;
+    if (a.pos.distanceTo(b.pos) > 0.5){
+      console.warn('[XFORM-INVARIANT] panel moved during', op, id,
+        'delta', a.pos.distanceTo(b.pos).toFixed(1));
+    }
+  });
+}
+
 function layout(){
   const f = flatFwd();
   place(vid, fwd(), vid.userData.dist);
@@ -1681,17 +1824,15 @@ const acts = {
     openWeb('https://www.google.com/');
   },
   wClose: () => {
+    const before = snapshotWorkspace('pre-wClose');
+    panels.forEach(p => { if (p && p !== web) lockPanelXform(p, 'pre-wClose'); });
     const nb = nativeBridge();
     if (nb){ try { nb.browserClose(); } catch {} }
-    try { setPanelTextureMode(false); } catch {}
+    try { setPanelTextureMode(false, { bringFront: false }); } catch {}
     hidePanelVisual(web);
     disposePanelMesh(web);
-const mapsPanel = makePanel(`
-  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Maps</b>
-    <button class="btn-x" data-act="mapsClose" title="Close" aria-label="Close">×</button></div>
-  <div class="wbox" style="height:360px"><iframe class="mf" src="https://maps.google.com/maps?q=Coimbatore&output=embed" style="width:100%;height:100%;border:0;border-radius:12px" loading="lazy"></iframe></div>`, 560, 'mapp', 1450);
-mapsPanel.element.hidden = true;
- setWebLoading(false);
+    panels.forEach(p => { if (p && p !== web) restoreLockedXform(p); });
+    assertWorkspaceStable(before, snapshotWorkspace('post-wClose'), ['panel_web'], 'wClose');
   },
   ytHere: () => front(vid),
   ytBrowse: () => { openWeb('https://m.youtube.com/'); },
@@ -1773,6 +1914,7 @@ mapsPanel.element.hidden = true;
   tiltU: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, 0, -0.08); },
   tiltD: e => { const o = NAMED[e.dataset.p] || web; rotatePanel(o, 0, 0.08); },
   rotReset: e => { const o = NAMED[e.dataset.p] || web; resetPanelRot(o); toast('Rotation reset'); },
+  panelFlip: e => { const o = NAMED[e.dataset.p] || web; flipPanel(o); toast('Flipped'); },
   curveToggle: e => {
     const o = NAMED[e.dataset.p] || web;
     const s = o.userData.surface || { type: 'flat' };
@@ -1864,20 +2006,29 @@ mapsPanel.element.hidden = true;
   slotClose: e => {
     const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
     const o = map[e.dataset.slot];
+    const before = snapshotWorkspace('pre-close');
+    /* Lock every other panel so close cannot drift them */
+    Object.keys(map).forEach(k => { if (map[k] && map[k] !== o) lockPanelXform(map[k], 'pre-close'); });
+    if (appBar) lockPanelXform(appBar, 'pre-close');
+    if (kb) lockPanelXform(kb, 'pre-close');
     if (o){
       const box = o.element.querySelector('.wbox');
       if (box) box.style.visibility = '';
       const st = o.element.querySelector('.slotStatus');
       if (st) st.textContent = 'Select to open';
       o.element.querySelector('.slotPreview')?.classList.remove('live');
-      hidePanelVisual(o);
+      hidePanelVisual(o); /* visibility only — no place/front/Fixed */
     }
     if (window._activeSlot === e.dataset.slot){
       hidePanelVisual(web);
-      try { setPanelTextureMode(false); } catch {}
+      try { setPanelTextureMode(false, { bringFront: false }); } catch {}
       window._activeSlot = null;
       SWM.activeId = null;
     }
+    Object.keys(map).forEach(k => { if (map[k] && map[k] !== o) restoreLockedXform(map[k]); });
+    if (appBar) restoreLockedXform(appBar);
+    if (kb) restoreLockedXform(kb);
+    assertWorkspaceStable(before, snapshotWorkspace('post-close'), o ? [o.userData.panelId, 'panel_web'] : ['panel_web'], 'slotClose');
   },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
@@ -1904,7 +2055,7 @@ mapsPanel.element.hidden = true;
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.1'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.2'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2195,7 +2346,7 @@ function setHover(el){ if (el === hoverEl) return; hoverEl && hoverEl.classList.
 let lastPinch = {o: null, t: 0}, playTimer = 0;
 function focusToggle(o){
   if (o.userData.prev){
-    const p = o.userData.prev; o.userData.dist = p.d; o.position.copy(p.pos); o.lookAt(0, 0, 0); o.userData.prev = null; toast('Sent back');
+    const p = o.userData.prev; o.userData.dist = p.d; o.position.copy(p.pos); reorientPanel(o); o.position.copy(p.pos); o.userData.prev = null; toast('Sent back');
   } else {
     o.userData.prev = {pos: o.position.clone(), d: o.userData.dist};
     o.userData.dist = Math.min(o.userData.dist, 1050); front(o); toast('In front. Draw on it, or double-pinch again to send it back');
@@ -2338,10 +2489,12 @@ function handle(dt){
   }
   if (gestureMode === 'rotate' && rotState && pinching){
     const st = rotState, dx = (cur.x - st.x0) * 0.004, dy = (cur.y - st.y0) * 0.003;
-    st.o.userData.rot = { y: st.ry - dx, x: st.rx - dy };
-    st.o.rotation.y = st.o.userData.rot.y;
-    st.o.rotation.x = Math.max(-0.7, Math.min(0.7, st.o.userData.rot.x));
-    updateCurveMesh(st.o);
+    const pos = st.o.position.clone();
+    st.o.userData.rot = { y: st.ry - dx, x: Math.max(-0.7, Math.min(0.7, st.rx - dy)), z: 0 };
+    st.o.position.copy(pos);
+    reorientPanel(st.o);
+    st.o.position.copy(pos);
+    syncCurveMeshXform(st.o);
   }
   if (pinching && panelInteract && panelTexOn){
     const uv = panelNormFromXY(cur.x, cur.y);
@@ -2668,17 +2821,14 @@ function applyDefaultWorkspace(){
   /* Helper: place on arc, look toward camera origin */
   function placeMonitor(o, yaw, yOff, dist, w){
     setPanelSize(o, w, HM);
-    const d = f.clone().applyAxisAngle(UP, yaw);
-    d.y += yOff;
-    place(o, d.normalize(), dist);
-    o.userData.rot = { x: 0, y: yaw * 0.35 };
-    o.rotation.y = o.userData.rot.y;
-    o.rotation.x = 0;
-    /* Phase 12.3: CSS3D curved pose without empty black WebGL mesh */
-    o.userData.surface = { type: 'flat', curvature: CURV }; /* visual curve via yaw; mesh only when live web */
+    o.userData.rot = { x: 0, y: yaw * 0.35, z: 0 };
+    o.userData.surface = { type: 'flat', curvature: CURV };
+    /* Place relative to CURRENT head horizontal forward — always in front of user */
+    placeRelativeToView(o, yaw, yOff, dist);
     if (o.element){ o.element.style.opacity = '1'; o.element.hidden = false; }
     o.visible = true;
     if (o.userData.curveMesh) o.userData.curveMesh.visible = false;
+    snapXform(o, 'placeMonitor');
   }
 
   /* ChatGPT left — angled in */
@@ -2727,7 +2877,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.1'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.2'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -2814,7 +2964,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.1'){
+  if (ver !== '12.4.2'){
     applyDefaultWorkspace();
     return false;
   }
@@ -3088,25 +3238,6 @@ function sparkOpenManual(){
 }
 function sparkCloseManual(){
   if (sparkMan) sparkMan.element.hidden = true;
-
-const tutorial = makePanel(`
-  <div class="grab"></div>
-  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Tutorial</b>
-    <button class="btn-x" data-act="tutClose" title="Close" aria-label="Close">×</button></div>
-  <div class="tutBody" style="max-height:360px;overflow-y:auto;padding:8px;font-size:14px;line-height:1.45;touch-action:pan-y">
-    <p><b>Hand tracking</b> — keep your hand in front of the back camera.</p>
-    <p><b>Pinch</b> thumb + index to click.</p>
-    <p><b>Scroll</b> pinch and drag on page content.</p>
-    <p><b>Move window</b> pinch the title/grab bar and drag.</p>
-    <p><b>Resize</b> pinch the edge handles on the sides/top/bottom.</p>
-    <p><b>Rotate</b> use ↺ ↻ on the browser bar or side rotation handles.</p>
-    <p><b>Curve</b> press ⌒ on the browser bar for a curved monitor.</p>
-    <p><b>Apps</b> use the bottom dock; + adds websites.</p>
-    <p><b>Spark AI</b> mic listens for voice commands.</p>
-    <p><b>Notifications</b> swipe a card to dismiss.</p>
-  </div>`, 400, 'tutp', 1250);
-tutorial.element.hidden = true;
-
   sparkState.manualOpen = false;
 }
 
@@ -3118,9 +3249,11 @@ function sparkFocusPanel(o){
 function sparkResize(o, k){ if (o) resizeP(o, k); }
 function sparkNudge(o, dx, dy){
   if (!o) return;
+  const pos = o.position.clone();
   const f = fwd(), r = new THREE.Vector3().crossVectors(f, UP).normalize();
   o.position.addScaledVector(r, dx).addScaledVector(UP, dy);
-  o.lookAt(0,0,0);
+  reorientPanel(o);
+  /* position already nudged — keep it */
 }
 function sparkHide(o){ if (o) o.element.hidden = true; }
 function sparkActivePanel(){
