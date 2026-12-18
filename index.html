@@ -1371,23 +1371,23 @@ function yawOfDir(v){ return Math.atan2(v.x, -v.z); }
 
 /** Upright orientation: panel faces toward world point, locked world-up (no roll). */
 function uprightFaceToward(o, targetPos){
+  /* Unified orientation authority (Phase 12.4.4).
+     Object3D.lookAt points local -Z at the target. CSS3D content faces along that
+     convention without an extra π Y (the 12.4.2 π Y caused upside-down panels). */
   const from = o.position;
-  const dir = new THREE.Vector3().subVectors(targetPos, from);
-  dir.y = 0;
-  if (dir.lengthSq() < 1e-8) dir.copy(horizontalFwd()).negate(); /* fallback */
-  dir.normalize();
-  /* Build basis: forward = dir (from panel to target), up = Y, right = up × forward */
-  const up = UP.clone();
-  const right = new THREE.Vector3().crossVectors(up, dir).normalize();
-  if (right.lengthSq() < 1e-8){
-    right.set(1, 0, 0);
+  const target = targetPos.clone();
+  /* Keep look horizontal: match target height to panel so there is no unintended pitch. */
+  target.y = from.y;
+  const dx = target.x - from.x, dz = target.z - from.z;
+  if (dx * dx + dz * dz < 1e-8){
+    /* Degenerate: face opposite of current horizontal forward */
+    const f = horizontalFwd();
+    target.copy(from).addScaledVector(f, -10);
   }
-  const trueUp = new THREE.Vector3().crossVectors(dir, right).normalize();
-  const m = new THREE.Matrix4().makeBasis(right, trueUp, dir);
-  o.quaternion.setFromRotationMatrix(m);
-  /* CSS3D panels face -Z of object space toward viewer in Three CSS3D conventions:
-     lookAt-style often needs a π Y rotation so the front of the HTML faces the camera. */
-  o.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI));
+  o.lookAt(target);
+  /* Strip roll: rebuild yaw-only from current forward projected on XZ */
+  const e = new THREE.Euler().setFromQuaternion(o.quaternion, 'YXZ');
+  o.quaternion.setFromEuler(new THREE.Euler(0, e.y, 0, 'YXZ'));
 }
 
 function applyLocalRotOffset(o){
@@ -1402,9 +1402,13 @@ function applyLocalRotOffset(o){
 /** Recompute base facing (toward world origin / camera) + local offsets. Does NOT move position. */
 function reorientPanel(o){
   if (!o) return;
-  uprightFaceToward(o, new THREE.Vector3(0, o.position.y, 0)); /* face horizontal toward world origin */
+  /* Base face toward world origin (camera-centered scene), then local rot offsets only */
+  uprightFaceToward(o, new THREE.Vector3(0, o.position.y, 0));
   o.userData.baseQuat = o.quaternion.clone();
   applyLocalRotOffset(o);
+  /* Keep Euler mirrors in sync for diagnostics only — not authoritative */
+  const e = new THREE.Euler().setFromQuaternion(o.quaternion, 'YXZ');
+  o.rotation.set(e.x, e.y, e.z);
   syncCurveMeshXform(o);
 }
 
@@ -1954,6 +1958,7 @@ const acts = {
       const prevO = map[prev];
       if (prevO){
         restoreLockedXform(prevO);
+        prevO.userData._focusHidden = false;
         showPanelVisual(prevO);
         const box = prevO.element.querySelector('.wbox');
         if (box) box.style.visibility = '';
@@ -1983,16 +1988,17 @@ const acts = {
     restoreLockedXform(appBar); restoreLockedXform(kb);
     restoreLockedXform(o);
 
-    /* Live web overlays THIS slot only */
+    /* Single-surface focus (Phase 12.4.4): live web replaces the slot visual entirely.
+       Hide the whole slot CSS3DObject so only one surface occupies this pose. */
     web.position.copy(o.position);
     web.quaternion.copy(o.quaternion);
     web.userData.dist = o.userData.dist;
-    web.userData.rot = Object.assign({}, o.userData.rot || { x: o.rotation.x, y: o.rotation.y, z: 0 });
+    web.userData.rot = Object.assign({}, o.userData.rot || { x: 0, y: 0, z: 0 });
     setPanelSize(web, o.userData.panelW || 540, o.userData.panelH || 380);
+    /* Mark slot as focus-hidden (not user-closed) so we can restore later */
+    o.userData._focusHidden = true;
+    hidePanelVisual(o);
     showPanelVisual(web);
-    showPanelVisual(o);
-    const box = o.element.querySelector('.wbox');
-    if (box) box.style.visibility = 'hidden';
     const st = o.element.querySelector('.slotStatus');
     if (st) st.textContent = 'Live';
     o.element.querySelector('.slotPreview')?.classList.add('live');
@@ -2017,7 +2023,8 @@ const acts = {
       const st = o.element.querySelector('.slotStatus');
       if (st) st.textContent = 'Select to open';
       o.element.querySelector('.slotPreview')?.classList.remove('live');
-      hidePanelVisual(o); /* visibility only — no place/front/Fixed */
+      o.userData._focusHidden = false;
+      hidePanelVisual(o); /* user-closed: stay hidden */
     }
     if (window._activeSlot === e.dataset.slot){
       hidePanelVisual(web);
@@ -2055,7 +2062,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.2'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.4'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2598,6 +2605,9 @@ function panelIdOf(o){
 }
 
 function ensureWorkspaceRoot(){
+  /* Architecture B (Phase 12.4.4): panels remain direct children of scene.
+     WorkspaceRoot is a pose reference only — panels are NOT parented under it.
+     Fixed mode uses capture/apply of world positions relative to this reference. */
   if (SWM.root) return SWM.root;
   SWM.root = new THREE.Group();
   SWM.root.name = 'WorkspaceRoot';
@@ -2840,8 +2850,9 @@ function applyDefaultWorkspace(){
 
   /* GitHub upper front */
   placeMonitor(monGitHub, 0, 0.42, DIST + 80, 460);
-  monGitHub.userData.rot = { x: -0.08, y: 0 };
-  monGitHub.rotation.x = -0.08;
+  /* Pitch as local offset only — re-apply through unified orientation API */
+  monGitHub.userData.rot = { x: -0.08, y: 0, z: 0 };
+  reorientPanel(monGitHub);
 
   /* Native browser follows Claude by default */
   openWeb(monClaude.userData.homeUrl);
@@ -2877,7 +2888,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.2'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.4'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -2892,7 +2903,7 @@ function applyDefaultWorkspace(){
       snapXform(o, 'default');
     });
   } catch (e) { console.warn(e); }
-  toast('Triple curved monitors · Claude center');
+  toast('Workspace ready · upright monitors');
   saveLayout();
 }
 
@@ -2904,17 +2915,30 @@ function restoreWorkspaceV12(){
     applyDefaultWorkspace();
     return false;
   }
+  const schema = (L.orientSchema | 0) || 0; /* 0 = legacy absolute euler, 1 = local offset (12.4.4+) */
   for (const [k, v] of Object.entries(L.panels)){
     const o = NAMED[k]; if (!o || !v || !v.p) continue;
     o.userData.dist = v.d || o.userData.dist;
     o.position.copy(abs(v.p));
     o.element.hidden = !!v.h;
     if (v.w) setPanelSize(o, v.w, v.hh || null);
-    if (v.rot){ o.userData.rot = v.rot; o.rotation.x = v.rot.x || 0; o.rotation.y = v.rot.y || 0; }
-    else o.lookAt(0, 0, 0);
+    /* Phase 12.4.4: never apply saved rot as absolute Euler.
+       Legacy saves: discard rot offsets (were absolute); reorient upright.
+       Schema 1: treat rot as local offset after base facing. */
+    if (schema >= 1 && v.rot){
+      o.userData.rot = { x: v.rot.x || 0, y: v.rot.y || 0, z: v.rot.z || 0 };
+    } else {
+      o.userData.rot = { x: 0, y: 0, z: 0 };
+    }
+    reorientPanel(o);
+    o.position.copy(abs(v.p)); /* reorient must not drift position */
     if (v.surface){ o.userData.surface = v.surface; updateCurveMesh(o); }
+    syncCurveMeshXform(o);
   }
-  if (L.web){ try { openWeb(L.web); } catch {} }
+  /* Ensure live web is hidden until user focuses a slot */
+  try { hidePanelVisual(web); } catch {}
+  try { setPanelTextureMode(false, { bringFront: false }); } catch {}
+  if (L.web){ try { /* remember URL only — do not force openWeb (shows web panel) */ webHist = [L.web]; } catch {} }
   if (L.yt && L.yt !== ytId) try { loadYT(L.yt); } catch {}
   if (L.launcher && Array.isArray(L.launcher)) { LAUNCHER.items = L.launcher; saveLauncher(); }
   renderDock();
@@ -2951,6 +2975,7 @@ function saveLayout(){
     const keyOf = o => Object.keys(NAMED).find(k => NAMED[k] === o);
     L.strokes = !keepDraw ? [] : strokes.slice(-80).map(s => s.panel ? {c: s.c, on: keyOf(s.panel), pts: s.pts.map(v => v.toArray().map(n => Math.round(n)))} : {c: s.c, pts: s.pts.map(rel)});
     L.fixed = !!SWM.fixed;
+    L.orientSchema = 1; /* 12.4.4 local-offset rotations */
     localStorage.setItem(LKEY, JSON.stringify(L));
     try { if (SWM.fixed) captureWorkspaceLocals(); } catch {}
     try {
@@ -2964,7 +2989,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.2'){
+  if (ver !== '12.4.4'){
     applyDefaultWorkspace();
     return false;
   }
