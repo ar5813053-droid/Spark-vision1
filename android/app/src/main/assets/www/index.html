@@ -172,13 +172,17 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #splash{position:fixed;inset:0;z-index:35;background:#070a12;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9ecbff;pointer-events:none;transition:opacity .35s}
 #splash[hidden]{display:none}
 #splash b{font-size:28px;color:#5ee0ff;margin-bottom:8px}
-#dock{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;display:flex;align-items:center;gap:8px;padding:8px 12px;background:rgba(10,12,22,.72);border:1.5px solid rgba(120,160,255,.35);border-radius:999px;pointer-events:auto;max-width:96vw;overflow-x:auto}
+#dock{display:none!important}
 #dock .dico{width:48px;height:48px;min-height:48px;border-radius:14px;padding:0;font-size:20px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#fff;flex-shrink:0}
 #dock .dico img{width:28px;height:28px;object-fit:contain}
 #dock .dadd{background:rgba(94,224,255,.15);border-color:#5ee0ff;color:#5ee0ff;font-size:26px}
 .btn-x{width:44px;height:44px;min-height:44px;min-width:44px;padding:0;border-radius:50%;background:rgba(200,40,50,.85)!important;border:1.5px solid rgba(255,120,130,.7)!important;color:#fff!important;font-size:22px;line-height:1;font-weight:700}
 .btn-x:hover,.btn-x.hover{background:rgba(255,50,60,.95)!important}
 .panel.manp #sparkManualBody,.panel.tutp .tutBody{max-height:340px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+
+.panel.abarp{padding:8px 10px}
+.abar{display:flex;gap:8px;align-items:center;overflow-x:auto;max-width:100%;padding:4px}
+.abar .dico{width:46px;height:46px;min-height:46px;border-radius:12px;flex-shrink:0}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -523,18 +527,123 @@ const web = makePanel(`
   <div class="wlinks">${[['Google','https://www.google.com/'],['YouTube','https://m.youtube.com/'],['YT Search','https://m.youtube.com/results?search_query='],['Wikipedia','https://en.m.wikipedia.org/'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['HN','https://news.ycombinator.com/'],['Example','https://example.com/']]
     .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
 web.element.hidden = true;
+
+/* Phase 12.2: triple-monitor browser slots (focus switches single native WebView) */
+function makeBrowserSlot(title, homeUrl, w, cls){
+  const o = makePanel(`
+    <div class="wbar"><b style="margin-right:auto;padding-left:6px">${title}</b>
+      <button data-act="slotFocus" data-slot="${cls}">Focus</button>
+      <button class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button></div>
+    <div class="wbox" style="height:320px;background:#111;display:flex;align-items:center;justify-content:center;color:#8af;font-size:15px">
+      <span class="slotHint">Pinch <b>Focus</b> for live browser · ${title}</span>
+    </div>`, w, cls, 1400);
+  o.userData.homeUrl = homeUrl;
+  o.userData.slotTitle = title;
+  o.element.hidden = true;
+  return o;
+}
+const monClaude = makeBrowserSlot('Claude', 'https://claude.ai/', 560, 'monC');
+const monChatGPT = makeBrowserSlot('ChatGPT', 'https://chatgpt.com/', 520, 'monL');
+const monGrok = makeBrowserSlot('Grok', 'https://grok.x.ai/', 520, 'monR');
+const monGitHub = makeBrowserSlot('GitHub', 'https://github.com/', 480, 'monGH');
+
+const appBar = makePanel(`
+  <div class="grab"></div>
+  <div class="abar" id="abarInner"></div>
+`, 640, 'abarp', 1000);
+appBar.element.hidden = false;
+function renderAppBar(){
+  const host = document.getElementById('abarInner') || q(appBar, '.abar');
+  if (!host) return;
+  host.innerHTML = '';
+  const items = [
+    { name: 'Library', icon: '▦', act: 'appManager' },
+    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, icon: it.icon || '●', act: 'launchApp', idx })),
+    { name: 'Settings', icon: '⚙', act: 'menu' }
+  ];
+  items.forEach(it => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dico';
+    b.title = it.name;
+    b.dataset.act = it.act;
+    if (it.idx != null) b.dataset.idx = String(it.idx);
+    b.textContent = it.icon;
+    host.appendChild(b);
+  });
+}
+
+
 const mapsPanel = makePanel(`
   <div class="wbar"><b style="margin-right:auto;padding-left:6px">Maps</b>
     <button class="btn-x" data-act="mapsClose" title="Close" aria-label="Close">×</button></div>
   <div class="wbox" style="height:360px"><iframe class="mf" src="https://maps.google.com/maps?q=Coimbatore&output=embed" style="width:100%;height:100%;border:0;border-radius:12px" loading="lazy"></iframe></div>`, 560, 'mapp', 1450);
 mapsPanel.element.hidden = true;
 
-const KROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
-const kb = makePanel(`<div class="kout"><span class="ktext"></span><i class="kcar"></i></div>
-  ${KROWS.map(r => `<div class="krow">${[...r].map(c => `<button class="key" data-act="key" data-k="${c}">${c}</button>`).join('')}</div>`).join('')}
-  <div class="krow"><button class="key" data-act="key" data-k=".">.</button><button class="key" data-act="key" data-k="/">/</button><button class="key wide" data-act="key" data-k=" ">space</button><button class="key" data-act="key" data-k="-">-</button><button class="key" data-act="bksp">⌫</button></div>
-  <div class="krow"><button data-act="kClear">Clear</button><button data-act="kGo" class="kgo">Search / Go</button><button data-act="kYT">Play YT link</button><button data-act="kStock">Stock chart</button><button data-act="kClose">Close</button></div>`, 760, 'kbp', 1350);
+const kb = makePanel(`
+  <div class="grab"></div>
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Keyboard</b>
+    <button class="btn-x" data-act="kClose" title="Close" aria-label="Close">×</button></div>
+  <div class="kout"><span class="ktext"></span><i class="kcar"></i></div>
+  <div class="kbKeys" id="kbKeys"></div>
+  <div class="krow ktools">
+    <button data-act="kClear">Clear</button>
+    <button data-act="kGo" class="kgo">Go / Search</button>
+  </div>`, 720, 'kbp', 1050);
 kb.element.hidden = true;
+const KB = { mode: 'abc', shift: false, caps: false };
+const KB_ABC = [
+  ['q','w','e','r','t','y','u','i','o','p'],
+  ['a','s','d','f','g','h','j','k','l'],
+  ['⇧','z','x','c','v','b','n','m','⌫'],
+  ['?123',' ', '↵', 'ABC']
+];
+const KB_NUM = [
+  ['1','2','3','4','5','6','7','8','9','0'],
+  ['@','#','₹','_','&','-','+','(',')','/'],
+  ['=<',',','!',"'",'"','?',':',';','⌫'],
+  ['ABC',' ', '↵', '?123']
+];
+const KB_SYM = [
+  ['~','`','|','•','√','π','÷','×','¶','∆'],
+  ['€','¥','$','¢','^','°','=', '{','}','\\'],
+  ['?123','%','©','®','™','✓','[',']','⌫'],
+  ['ABC',' ', '↵', '=<']
+];
+function kbLayoutRows(){
+  if (KB.mode === 'num') return KB_NUM;
+  if (KB.mode === 'sym') return KB_SYM;
+  return KB_ABC;
+}
+function kbLabel(k){
+  if (k === '⇧') return KB.shift || KB.caps ? '⇪' : '⇧';
+  if (k === ' ') return 'space';
+  if (k === '⌫') return '⌫';
+  if (k === '↵') return 'enter';
+  if (KB.mode === 'abc' && k.length === 1 && /[a-z]/.test(k))
+    return (KB.shift || KB.caps) ? k.toUpperCase() : k;
+  return k;
+}
+function renderKeyboard(){
+  const host = q(kb, '#kbKeys') || q(kb, '.kbKeys');
+  if (!host) return;
+  host.innerHTML = '';
+  kbLayoutRows().forEach(row => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'krow';
+    row.forEach(k => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key' + (k === ' ' ? ' wide' : '') + (k === '⇧' && (KB.shift||KB.caps) ? ' on' : '');
+      b.dataset.act = 'kbKey';
+      b.dataset.k = k;
+      b.textContent = kbLabel(k);
+      rowEl.appendChild(b);
+    });
+    host.appendChild(rowEl);
+  });
+}
+renderKeyboard();
 const PLAYLISTS = [['Top Hits', '37i9dQZF1DXcBWIGoYBM5M'], ['Top 50 India', '37i9dQZEVXbLZ52XmnySJg'], ['Top 50 Global', '37i9dQZEVXbMDoHDwVN2tF'], ['Lofi beats', '37i9dQZF1DWWQRwui0ExPn']];
 const sp = makePanel(`
   <div class="wbar"><b style="font-size:22px;align-self:center;margin-right:auto;padding-left:6px">♫ Spotify</b><button data-act="flat" data-p="sp">👆 Touch</button><button data-act="spClose">Close</button></div>
@@ -626,7 +735,44 @@ function stockOverview(){
   q(stocks, '.stf').src = 'https://s.tradingview.com/embed-widget/market-overview/?locale=en#' + encodeURIComponent(JSON.stringify(cfg));
 }
 let kText = '';
-const kShow = () => { q(kb, '.ktext').textContent = kText; };
+const kShow = () => { const t = q(kb, '.ktext'); if (t) t.textContent = kText + (KB.shift && !KB.caps ? ' ⇧' : ''); };
+function kbTypeToBrowser(ch){
+  const nb = nativeBridge();
+  if (!nb || !panelTexOn) return false;
+  try {
+    if (ch === '\b' || ch === '⌫') { nb.typeText('\b'); return true; }
+    if (ch === '\n' || ch === '↵') { nb.typeText('\n'); return true; }
+    nb.typeText(ch);
+    return true;
+  } catch { return false; }
+}
+function kbInsert(ch){
+  if (ch === '⌫'){ kText = kText.slice(0, -1); kShow(); kbTypeToBrowser('\b'); return; }
+  if (ch === '↵'){ kShow(); kbTypeToBrowser('\n'); return; }
+  kText += ch; kShow(); kbTypeToBrowser(ch);
+}
+function kbHandle(k){
+  if (k === '⇧'){
+    if (KB.shift && !KB.caps){ KB.caps = true; KB.shift = true; }
+    else if (KB.caps){ KB.caps = false; KB.shift = false; }
+    else KB.shift = true;
+    renderKeyboard(); kShow(); return;
+  }
+  if (k === '?123'){ KB.mode = 'num'; KB.shift = false; renderKeyboard(); return; }
+  if (k === '=<'){ KB.mode = 'sym'; KB.shift = false; renderKeyboard(); return; }
+  if (k === 'ABC'){ KB.mode = 'abc'; KB.shift = false; KB.caps = false; renderKeyboard(); return; }
+  if (k === ' '){ kbInsert(' '); if (KB.shift && !KB.caps){ KB.shift = false; renderKeyboard(); } return; }
+  if (k === '⌫'){ kbInsert('⌫'); return; }
+  if (k === '↵'){ kbInsert('↵'); return; }
+  let ch = k;
+  if (KB.mode === 'abc' && ch.length === 1){
+    ch = (KB.shift || KB.caps) ? ch.toUpperCase() : ch.toLowerCase();
+    if (KB.shift && !KB.caps){ KB.shift = false; }
+  }
+  kbInsert(ch);
+  renderKeyboard();
+}
+
 function front(o, yOff = 0, yaw = 0){ o.element.hidden = false; toggleMenu(false); const d = fwd().applyAxisAngle(UP, yaw); d.y += yOff; place(o, d.normalize(), o.userData.dist); }
 const webHist = [];
 const webFwd = [];
@@ -1407,13 +1553,9 @@ mapsPanel.element.hidden = true;
   kb: () => front(kb, -.12), wxHere: () => { front(wx); $('#bWx').textContent = 'Hide weather'; },
   worldT: () => setWorld(world === 'room' ? 'space' : 'room'),
   ext: e => { const w = window.open(e.dataset.u, '_blank'); if (!w) toast('Tap that icon with your finger to open it (it leaves SK Vision)'); },
-  key: e => {
-    kText += e.dataset.k; kShow();
-    if (browserFocus && panelTexOn && nativeBridge()){ try { nativeBridge().typeText(e.dataset.k); } catch {} }
-  }, bksp: () => {
-    kText = kText.slice(0, -1); kShow();
-    if (browserFocus && panelTexOn && nativeBridge()){ try { nativeBridge().typeText('\b'); } catch {} }
-  },
+  key: e => { kbInsert(e.dataset.k); },
+  kbKey: e => { kbHandle(e.dataset.k); },
+  bksp: () => { kbHandle('⌫'); },
   kClear: () => { kText = ''; kShow(); }, kClose: () => { kb.element.hidden = true; },
   kGo: () => {
     if (browserFocus && panelTexOn && nativeBridge()){
@@ -1504,6 +1646,29 @@ mapsPanel.element.hidden = true;
     NOTIF.dnd = !NOTIF.dnd;
     toast(NOTIF.dnd ? 'Do Not Disturb on' : 'Do Not Disturb off');
   },
+  slotFocus: e => {
+    const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
+    const o = map[e.dataset.slot];
+    if (!o) return;
+    openWeb(o.userData.homeUrl);
+    /* Align live native browser with this monitor frame */
+    web.position.copy(o.position);
+    web.quaternion.copy(o.quaternion);
+    web.userData.dist = o.userData.dist;
+    web.userData.rot = Object.assign({}, o.userData.rot || {});
+    web.userData.surface = Object.assign({}, o.userData.surface || { type: 'curved', curvature: 0.55 });
+    setPanelSize(web, o.userData.panelW || 540, o.userData.panelH || 380);
+    updateCurveMesh(web);
+    web.element.hidden = false;
+    o.element.hidden = true; /* avoid double frame */
+    window._activeSlot = e.dataset.slot;
+    toast(o.userData.slotTitle);
+  },
+  slotClose: e => {
+    const map = { monC: monClaude, monL: monChatGPT, monR: monGrok, monGH: monGitHub };
+    const o = map[e.dataset.slot];
+    if (o) o.element.hidden = true;
+  },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
     launchAppItem(LAUNCHER.items[idx]);
@@ -1524,9 +1689,9 @@ mapsPanel.element.hidden = true;
   tutClose: () => { if (tutorial){ tutorial.element.hidden = true; try { localStorage.setItem('skv-tut','0'); } catch {} } },
   tutShow: () => { if (tutorial){ tutorial.element.hidden = false; front(tutorial, 0.2, -0.4); } },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.2'); } catch {}
     applyDefaultWorkspace();
-    toast('Default workspace restored');
+    toast('Triple-monitor workspace restored');
   },
   exitMode: () => setMode('ui'),
   sparkAi: () => {
@@ -2094,13 +2259,21 @@ function launchAppItem(it){
   if (!it) return;
   if (it.action === 'yt' || /youtube\.com|youtu\.be/i.test(it.url || '')){
     const id = parseId(it.url || '');
-    if (id){ loadYT(id); front(vid); }
+    if (id){ loadYT(id); if (vid){ vid.element.hidden = false; front(vid); } }
     else { openWeb(it.url || 'https://m.youtube.com/'); front(web); }
     return;
   }
-  if (it.action === 'stocks'){ front(stocks); return; }
-  openWeb(it.url || 'https://www.google.com/');
-  front(web);
+  if (it.action === 'stocks'){ if (stocks){ stocks.element.hidden = false; front(stocks); } return; }
+  const url = it.url || 'https://www.google.com/';
+  /* Prefer matching monitor slot when possible */
+  const slots = [monClaude, monChatGPT, monGrok, monGitHub];
+  const hit = slots.find(s => s && s.userData.homeUrl && url.indexOf(s.userData.homeUrl.replace(/https?:\/\//,'').split('/')[0]) >= 0);
+  if (hit){
+    const key = hit === monClaude ? 'monC' : hit === monChatGPT ? 'monL' : hit === monGrok ? 'monR' : 'monGH';
+    acts.slotFocus({ dataset: { slot: key } });
+    return;
+  }
+  openWeb(url); front(web);
 }
 
 function notifAccessEnabled(){
@@ -2133,48 +2306,79 @@ function hideSplash(){
 
 /** First-launch spatial desktop */
 function applyDefaultWorkspace(){
+  /* Phase 12.2 layout version — continuous triple curved monitors */
   homeYaw = yawOf(flatFwd());
   const f = flatFwd();
-  /* YouTube front large */
-  setPanelSize(vid, 820, null);
-  place(vid, f.clone().add(new THREE.Vector3(0, 0.05, 0)).normalize(), 1500);
-  setSurfaceMode(vid, 'curved', 0.5);
-  vid.element.hidden = false;
-  /* Chrome / browser left */
-  setPanelSize(web, 640, null);
-  place(web, f.clone().applyAxisAngle(UP, 0.85).add(new THREE.Vector3(0, 0, 0)).normalize(), 1400);
-  setSurfaceMode(web, 'curved', 0.45);
-  web.element.hidden = false;
-  openWeb('https://www.google.com/');
-  /* Stocks right */
-  setPanelSize(stocks, 560, null);
-  place(stocks, f.clone().applyAxisAngle(UP, -0.85).normalize(), 1400);
-  setSurfaceMode(stocks, 'curved', 0.45);
-  stocks.element.hidden = false;
-  /* Maps upper-front via browser URL when focused; position web-like helper on maps use */
-  if (typeof mapsPanel !== 'undefined' && mapsPanel){
-    place(mapsPanel, f.clone().add(new THREE.Vector3(0, 0.35, 0)).normalize(), 1550);
-    setSurfaceMode(mapsPanel, 'curved', 0.4);
-    mapsPanel.element.hidden = false;
+  const DIST = 1380;
+  const WMON = 540;   /* matching heights via panel CSS height */
+  const HM = 380;
+  const YAW = 0.48;   /* side panel yaw toward center */
+  const CURV = 0.58;
+
+  /* Helper: place on arc, look toward camera origin */
+  function placeMonitor(o, yaw, yOff, dist, w){
+    setPanelSize(o, w, HM);
+    const d = f.clone().applyAxisAngle(UP, yaw);
+    d.y += yOff;
+    place(o, d.normalize(), dist);
+    o.userData.rot = { x: 0, y: yaw * 0.35 };
+    o.rotation.y = o.userData.rot.y;
+    o.rotation.x = 0;
+    setSurfaceMode(o, 'curved', CURV);
+    o.element.hidden = false;
   }
-  /* Keyboard below */
-  place(kb, f.clone().add(new THREE.Vector3(0, -0.38, 0)).normalize(), 1100);
+
+  /* ChatGPT left — angled in */
+  placeMonitor(monChatGPT, YAW, 0.02, DIST, WMON);
+  /* Claude center — primary */
+  placeMonitor(monClaude, 0, 0.02, DIST - 20, WMON + 40);
+  /* Grok right — angled in */
+  placeMonitor(monGrok, -YAW, 0.02, DIST, WMON);
+
+  /* GitHub upper front */
+  placeMonitor(monGitHub, 0, 0.42, DIST + 80, 460);
+  monGitHub.userData.rot = { x: -0.08, y: 0 };
+  monGitHub.rotation.x = -0.08;
+
+  /* Native browser follows Claude by default */
+  openWeb(monClaude.userData.homeUrl);
+  web.element.hidden = true; /* slots are the visual monitors */
+
+  /* App bar just below monitors */
+  if (typeof appBar !== 'undefined'){
+    setPanelSize(appBar, 620, 72);
+    const d = f.clone().add(new THREE.Vector3(0, -0.32, 0)).normalize();
+    place(appBar, d, 1100);
+    appBar.element.hidden = false;
+    try { renderAppBar(); } catch {}
+  }
+
+  /* Keyboard below app bar */
+  setPanelSize(kb, 700, null);
+  place(kb, f.clone().add(new THREE.Vector3(0, -0.52, 0)).normalize(), 1000);
   kb.element.hidden = false;
-  /* Spark AI bar above dock */
+  try { renderKeyboard(); } catch {}
+
+  /* Spark AI compact above keyboard offset */
   if (sparkBar){
-    place(sparkBar, f.clone().add(new THREE.Vector3(0, -0.48, 0)).normalize(), 950);
+    place(sparkBar, f.clone().add(new THREE.Vector3(0, -0.62, 0)).normalize(), 920);
     sparkBar.element.hidden = localStorage.getItem('skv-sparkbar') === '0';
   }
-  /* Tutorial upper-right */
+
   if (typeof tutorial !== 'undefined' && tutorial){
-    place(tutorial, f.clone().applyAxisAngle(UP, -0.55).add(new THREE.Vector3(0, 0.28, 0)).normalize(), 1300);
-    tutorial.element.hidden = localStorage.getItem('skv-tut') === '0';
+    place(tutorial, f.clone().applyAxisAngle(UP, -0.7).add(new THREE.Vector3(0, 0.25, 0)).normalize(), 1300);
+    tutorial.element.hidden = true;
   }
-  /* Hide non-essentials */
   if (info) info.element.hidden = true;
-  toast('Welcome — pinch icons on the dock to open apps');
+  if (vid) vid.element.hidden = true;
+  if (stocks) stocks.element.hidden = true;
+  if (mapsPanel) mapsPanel.element.hidden = true;
+
+  try { localStorage.setItem('skv-layout-ver', '12.2'); } catch {}
+  toast('Triple curved monitors · Claude center');
   saveLayout();
 }
+
 
 function restoreWorkspaceV12(){
   homeYaw = yawOf(flatFwd());
@@ -2204,7 +2408,7 @@ function restoreWorkspaceV12(){
 /* ---------- remember layout (saved on this phone) ---------- */
 const LKEY = 'skv-layout-v1';
 let keepDraw = false; try { keepDraw = localStorage.getItem('skv-keepdraw') === '1'; } catch {}
-const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan, tutorial, mapsPanel};
+const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps, sparkBar, sparkMan, tutorial, mapsPanel, monClaude, monChatGPT, monGrok, monGitHub, appBar};
 for (const o of panels) if (o !== vid) o.element.insertAdjacentHTML('beforeend', '<div class="pctl"><button data-act="pSmall" aria-label="Smaller">−</button><button data-act="pBig" aria-label="Bigger">+</button></div>');
 let homeYaw = 0;
 const yawOf = v => Math.atan2(-v.x, -v.z);
@@ -2236,6 +2440,12 @@ function restoreLayout(){
   homeYaw = yawOf(flatFwd());
   let L = null; try { L = JSON.parse(localStorage.getItem(LKEY) || 'null'); } catch {}
   renderDock();
+  try { renderAppBar(); } catch {}
+  const ver = localStorage.getItem('skv-layout-ver') || '';
+  if (ver !== '12.2'){
+    applyDefaultWorkspace();
+    return false;
+  }
   if (!L || !L.panels){ applyDefaultWorkspace(); return false; }
   return restoreWorkspaceV12();
   /* legacy path below unused when v12 present */
