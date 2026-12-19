@@ -61,6 +61,11 @@ class MainActivity : AppCompatActivity() {
 
     /** Phase 4: live WebView frames into the VR floating panel */
     private var panelEngine: BrowserPanelEngine? = null
+    /** Phase 12.4.7: up to 3 simultaneous live browser slots */
+    private val panelEngines = linkedMapOf<String, BrowserPanelEngine>()
+    private val lastFrameBySlot = linkedMapOf<String, String>()
+    @Volatile private var activeBrowserSlot: String = "monC"
+    private val LIVE_SLOTS = listOf("monC", "monL", "monR")
     private var sparkAI: SparkAIManager? = null
     @Volatile private var lastPanelFrameB64: String = ""
 
@@ -472,69 +477,132 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    // ---- Phase 4: in-panel live browser (VirtualDisplay → JPEG frames → JS) ----
+    // ---- Phase 4 / 12.4.7: multi-slot live browsers (VirtualDisplay → JPEG → JS) ----
+
+    private fun ensurePanelEngine(slot: String): BrowserPanelEngine {
+        panelEngines[slot]?.let { return it }
+        val eng = BrowserPanelEngine(
+            applicationContext,
+            onFrameJpegBase64 = { b64 ->
+                lastFrameBySlot[slot] = b64
+                if (slot == activeBrowserSlot || panelEngines.size == 1) {
+                    pushFrameToJs(b64)
+                }
+                pushSlotFrameToJs(slot)
+            },
+            onState = { event, detail -> pushStateToJs(event, "$slot|$detail") },
+            slotId = slot,
+            viewWidth = 1280,
+            viewHeight = 720
+        )
+        panelEngines[slot] = eng
+        panelEngine = eng
+        return eng
+    }
 
     fun openPanelBrowser(url: String) {
-        val engine = panelEngine ?: BrowserPanelEngine(
-            applicationContext,
-            onFrameJpegBase64 = { b64 -> pushFrameToJs(b64) },
-            onState = { event, detail -> pushStateToJs(event, detail) }
-        ).also { panelEngine = it }
-        engine.start(url)
-        // Keep VR visible; panel canvas in the web UI shows frames
+        openPanelBrowserSlot(activeBrowserSlot, url)
+    }
+
+    fun openPanelBrowserSlot(slot: String, url: String) {
+        activeBrowserSlot = slot
+        val eng = ensurePanelEngine(slot)
+        eng.start(url)
+        panelEngine = eng
     }
 
     fun closePanelBrowser() {
-        panelEngine?.stop()
-        panelEngine = null
-        vrWebView.evaluateJavascript(
-            "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'panelBrowserStopped'}}));",
-            null
-        )
+        closePanelBrowserSlot(activeBrowserSlot)
+    }
+
+    fun closePanelBrowserSlot(slot: String) {
+        panelEngines.remove(slot)?.stop()
+        lastFrameBySlot.remove(slot)
+        if (activeBrowserSlot == slot) {
+            activeBrowserSlot = panelEngines.keys.firstOrNull() ?: "monC"
+            panelEngine = panelEngines[activeBrowserSlot]
+        }
+        if (panelEngines.isEmpty()) {
+            panelEngine = null
+            vrWebView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'panelBrowserStopped'}}));",
+                null
+            )
+        }
     }
 
     fun panelNavigate(url: String) {
-        val e = panelEngine
-        if (e == null || !e.isRunning) openPanelBrowser(url)
+        val e = panelEngines[activeBrowserSlot]
+        if (e == null || !e.isRunning) openPanelBrowserSlot(activeBrowserSlot, url)
         else e.navigate(url)
     }
 
-    fun panelBack() { panelEngine?.goBack() }
-    fun panelForward() { panelEngine?.goForward() }
-    fun panelReload() { panelEngine?.reload() }
-    fun panelCurrentUrl(): String = panelEngine?.currentUrl() ?: ""
+    fun panelBack() { panelEngines[activeBrowserSlot]?.goBack() }
+    fun panelForward() { panelEngines[activeBrowserSlot]?.goForward() }
+    fun panelReload() { panelEngines[activeBrowserSlot]?.reload() }
+    fun panelCurrentUrl(): String = panelEngines[activeBrowserSlot]?.currentUrl() ?: ""
+
+    fun setActiveBrowserSlot(slot: String) {
+        activeBrowserSlot = slot
+        panelEngine = panelEngines[slot]
+    }
 
     fun panelPointer(action: String, nx: Float, ny: Float) {
-        val e = panelEngine ?: return
-        val x = nx.coerceIn(0f, 1f) * e.viewportWidth
-        val y = ny.coerceIn(0f, 1f) * e.viewportHeight
+        val e = panelEngines[activeBrowserSlot] ?: panelEngine ?: return
+
+        val x = nx * e.viewportWidth
+        val y = ny * e.viewportHeight
         e.injectPointer(action, x, y)
     }
 
     fun panelPointer2(action: String, nx: Float, ny: Float) {
-        val e = panelEngine ?: return
-        val x = nx.coerceIn(0f, 1f) * e.viewportWidth
-        val y = ny.coerceIn(0f, 1f) * e.viewportHeight
+        val e = panelEngines[activeBrowserSlot] ?: panelEngine ?: return
+        val x = nx * e.viewportWidth
+        val y = ny * e.viewportHeight
         e.injectPointer2(action, x, y)
     }
 
     fun panelScroll(dx: Float, dy: Float) {
-        panelEngine?.injectScroll(dx, dy)
+        panelEngines[activeBrowserSlot]?.injectScroll(dx, dy)
     }
 
     fun panelEndScroll() {
-        panelEngine?.endScrollGesture()
+        panelEngines[activeBrowserSlot]?.endScrollGesture()
     }
 
     fun panelTypeText(text: String) {
-        panelEngine?.injectText(text)
+        panelEngines[activeBrowserSlot]?.injectText(text)
     }
 
     fun setPanelPerfMode(mode: Int) {
-        panelEngine?.setPerfMode(mode)
+        panelEngines.values.forEach { it.setPerfMode(mode) }
     }
 
-    fun panelFrameStats(): String = panelEngine?.frameStats() ?: ""
+    fun panelFrameStats(): String = panelEngines[activeBrowserSlot]?.frameStats() ?: ""
+
+    private fun pushFrameToJs(b64: String) {
+        lastPanelFrameB64 = b64
+        vrWebView.post {
+            vrWebView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('skvision-frame'));",
+                null
+            )
+        }
+    }
+
+    private fun pushSlotFrameToJs(slot: String) {
+        vrWebView.post {
+            vrWebView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('skvision-frame-slot',{detail:{slot:'$slot'}}));",
+                null
+            )
+        }
+    }
+
+    fun latestPanelFrameB64(): String = lastPanelFrameB64
+
+    fun latestPanelFrameB64(slot: String): String =
+        lastFrameBySlot[slot] ?: if (slot == activeBrowserSlot) lastPanelFrameB64 else ""
 
     fun thermalStatus(): String {
         return try {
@@ -556,19 +624,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun pushFrameToJs(b64: String) {
-        lastPanelFrameB64 = b64
-        // Lightweight tick only — JS pulls the JPEG via SKVisionNative.latestFrame()
-        vrWebView.post {
-            vrWebView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('skvision-frame'));",
-                null
-            )
-        }
-    }
-
-    fun latestPanelFrameB64(): String = lastPanelFrameB64
-
     private fun pushStateToJs(event: String, detail: String) {
         val safe = detail.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
         val script =
@@ -582,7 +637,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         sparkAI?.shutdown()
         sparkAI = null
-        panelEngine?.stop()
+        panelEngines.values.forEach { it.stop() }
+        panelEngines.clear()
         panelEngine = null
         tabs.forEach {
             it.stopLoading()

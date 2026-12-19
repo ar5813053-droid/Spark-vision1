@@ -22,6 +22,23 @@ class SKVisionBridge(private val host: MainActivity) {
     }
 
     @JavascriptInterface
+    fun openBrowserSlot(slot: String?, url: String?) {
+        host.runOnUiThread {
+            host.openPanelBrowserSlot(slot ?: "monC", url ?: "https://www.google.com/")
+        }
+    }
+
+    @JavascriptInterface
+    fun setActiveBrowserSlot(slot: String?) {
+        host.runOnUiThread { host.setActiveBrowserSlot(slot ?: "monC") }
+    }
+
+    @JavascriptInterface
+    fun latestFrameSlot(slot: String?): String =
+        host.latestPanelFrameB64(slot ?: "monC")
+
+
+    @JavascriptInterface
     fun browserNavigate(url: String?) {
         host.runOnUiThread { host.panelNavigate(url ?: "https://www.google.com/") }
     }

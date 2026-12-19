@@ -46,7 +46,11 @@ import kotlin.math.min
 class BrowserPanelEngine(
     private val appContext: Context,
     private val onFrameJpegBase64: (String) -> Unit,
-    private val onState: (event: String, detail: String) -> Unit
+    private val onState: (event: String, detail: String) -> Unit,
+    /** Phase 12.4.7: unique id for multi-instance (monC / monL / monR) */
+    private val slotId: String = "default",
+    private val viewWidth: Int = WIDTH,
+    private val viewHeight: Int = HEIGHT
 ) {
     companion object {
         private const val TAG = "BrowserPanelEngine"
@@ -54,7 +58,7 @@ class BrowserPanelEngine(
         const val HEIGHT = 720
         private const val DPI = 160
         private const val DEFAULT_FRAME_INTERVAL_MS = 33L
-        private const val DEFAULT_JPEG_QUALITY = 60
+        private const val DEFAULT_JPEG_QUALITY = 55
     }
 
     @Volatile private var minFrameIntervalMs = DEFAULT_FRAME_INTERVAL_MS
@@ -71,7 +75,7 @@ class BrowserPanelEngine(
     private var webView: WebView? = null
     private var lastFrameSentAt = 0L
     private var running = false
-    private val reusableBitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+    private val reusableBitmap by lazy { Bitmap.createBitmap(viewWidth, viewHeight, Bitmap.Config.ARGB_8888) }
     private val jpegBuf = ByteArrayOutputStream(192 * 1024)
 
     private var gestureDownTime = 0L
@@ -97,8 +101,8 @@ class BrowserPanelEngine(
     @Volatile var diagLastDrop = ""
 
     val isRunning: Boolean get() = running
-    val viewportWidth: Int get() = WIDTH
-    val viewportHeight: Int get() = HEIGHT
+    val viewportWidth: Int get() = viewWidth
+    val viewportHeight: Int get() = viewHeight
 
     fun currentUrl(): String = webView?.url ?: ""
     fun canGoBack(): Boolean = webView?.canGoBack() == true
@@ -111,17 +115,19 @@ class BrowserPanelEngine(
             return
         }
         running = true
-        val thread = HandlerThread("skv-browser-frames").also { it.start() }
+        val thread = HandlerThread("skv-frames-$slotId").also { it.start() }
         renderThread = thread
         renderHandler = Handler(thread.looper)
         mainHandler.post {
             try {
-                val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3)
+                val w = viewWidth
+                val h = viewHeight
+                val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
                 imageReader = reader
                 reader.setOnImageAvailableListener({ r -> onImageAvailable(r) }, renderHandler)
                 val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val vd = dm.createVirtualDisplay(
-                    "skv-browser", WIDTH, HEIGHT, DPI, reader.surface,
+                    "skv-browser-$slotId", w, h, DPI, reader.surface,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 )
@@ -133,7 +139,7 @@ class BrowserPanelEngine(
                 configureWebView(pres.webView)
                 pres.webView.loadUrl(initialUrl)
                 onState("started", initialUrl)
-                Log.i(TAG, "browser ${WIDTH}x${HEIGHT} dpi=$DPI")
+                Log.i(TAG, "browser slot=$slotId ${viewWidth}x${viewHeight} dpi=$DPI")
             } catch (e: Exception) {
                 Log.e(TAG, "start failed", e)
                 onState("error", e.message ?: "start failed")

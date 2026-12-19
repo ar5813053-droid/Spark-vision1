@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#05070c">
 <meta name="color-scheme" content="dark">
-<title>SK Vision</title>
+<title>Spark Vision</title>
 <style>
 /* VOICE: playful tech demo, Quest-like calm glass
    IDEA: a mixed-reality headset home screen living in your room
@@ -221,15 +221,21 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .abarp.panel{
   width:auto !important;
   min-width:0 !important;
-  padding:6px 8px !important;
-  background:rgba(10,14,20,.55) !important;
+  max-height:52px !important;
+  height:auto !important;
+  padding:4px 6px !important;
+  background:rgba(10,14,20,.5) !important;
   border:1px solid rgba(255,255,255,.12);
-  box-shadow:0 8px 28px rgba(0,0,0,.35);
+  box-shadow:0 6px 20px rgba(0,0,0,.3);
+  overflow:visible !important;
 }
 .abar{
-  display:inline-flex;gap:6px;align-items:center;justify-content:flex-start;
-  padding:0;margin:0;flex-wrap:nowrap;width:max-content;background:transparent;
+  display:inline-flex;gap:5px;align-items:center;justify-content:flex-start;
+  padding:0;margin:0;flex-wrap:nowrap;width:max-content;height:40px;
+  background:transparent;overflow:visible;
 }
+.abarp .grab{display:none}
+
 .abar .dico{
   width:40px;height:40px;min-height:40px;min-width:40px;border-radius:12px;
   padding:5px;font-size:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
@@ -709,13 +715,16 @@ function makeBrowserSlot(title, homeUrl, w, cls, panelId){
     : `<div class="slotLogoFallback">${title[0] || '?'}</div>`;
   const o = makePanel(`
     <div class="wbar"><b style="margin-right:auto;padding-left:6px">${title}</b>
-      <button data-act="slotFocus" data-slot="${cls}">Open</button>
+      <button data-act="slotFocus" data-slot="${cls}">Focus</button>
       <button class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button></div>
-    <div class="wbox slotPreview" data-slot="${cls}">
-      ${logoHtml}
-      <div class="slotName">${title}</div>
-      <div class="slotStatus">Select to open</div>
-      <div class="slotUrl">${homeUrl.replace(/^https?:\/\//,'').split('/')[0]}</div>
+    <div class="wbox slotPreview" data-slot="${cls}" style="position:relative">
+      <canvas class="slotLive" data-slot="${cls}" width="1280" height="720" style="position:absolute;inset:0;width:100%;height:100%;display:none;background:#0a0a0a;z-index:2"></canvas>
+      <div class="slotPlaceholder" data-slot="${cls}">
+        ${logoHtml}
+        <div class="slotName">${title}</div>
+        <div class="slotStatus">Loading…</div>
+        <div class="slotUrl">${homeUrl.replace(/^https?:\/\//,'').split('/')[0]}</div>
+      </div>
     </div>`, w, cls, 1400);
   o.userData.homeUrl = homeUrl;
   o.userData.slotTitle = title;
@@ -832,13 +841,13 @@ const KB_ABC = [
   ['q','w','e','r','t','y','u','i','o','p'],
   ['a','s','d','f','g','h','j','k','l'],
   ['⇧','z','x','c','v','b','n','m','⌫'],
-  ['?123',' ', '↵', 'ABC']
+  ['?123',' ', '.', '😀', '↵']
 ];
 const KB_NUM = [
   ['1','2','3','4','5','6','7','8','9','0'],
   ['@','#','₹','_','&','-','+','(',')','/'],
   ['=<',',','!',"'",'"','?',':',';','⌫'],
-  ['ABC',' ', '↵', '?123']
+  ['ABC',' ', '.', '😀', '↵']
 ];
 const KB_SYM = [
   ['~','`','|','•','√','π','÷','×','¶','∆'],
@@ -850,6 +859,21 @@ function kbLayoutRows(){
   if (KB.mode === 'num') return KB_NUM;
   if (KB.mode === 'sym') return KB_SYM;
   return KB_ABC;
+}
+const EMOJI_SET = ['😀','😂','❤️','🔥','👍','🙏','✨','🎉','😊','😎','🤔','🙌','💯','🚀','⭐','😍','🥳','😢','👋','✅'];
+function openEmojiPanel(){
+  let p = document.getElementById('emojiPop');
+  if (p){ p.remove(); return; }
+  p = document.createElement('div');
+  p.id = 'emojiPop';
+  p.style.cssText = 'position:absolute;left:8px;right:8px;bottom:100%;max-height:140px;overflow:auto;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:rgba(10,14,20,.95);border:1px solid rgba(0,220,255,.35);border-radius:12px;z-index:30';
+  EMOJI_SET.forEach(em => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = em; b.style.cssText = 'font-size:22px;min-width:40px;min-height:40px;background:transparent;border:0';
+    b.onclick = () => { kbInsert(em); p.remove(); };
+    p.appendChild(b);
+  });
+  if (kb && kb.element) kb.element.appendChild(p);
 }
 function kbLabel(k){
   if (k === '⇧') return KB.shift || KB.caps ? '⇪' : '⇧';
@@ -988,6 +1012,9 @@ function kbInsert(ch){
   kText += ch; kShow(); kbTypeToBrowser(ch);
 }
 function kbHandle(k){
+  if (k === '😀'){ openEmojiPanel(); return; }
+  if (k === '.'){ kbInsert('.'); return; }
+
   if (k === '⇧'){
     if (KB.shift && !KB.caps){ KB.caps = true; KB.shift = true; }
     else if (KB.caps){ KB.caps = false; KB.shift = false; }
@@ -1058,6 +1085,50 @@ function setPanelTextureMode(on, opts){
 }
 let panelPaintBusy = false, lastPanelB64 = '';
 let lastPaintWall = 0;
+function startTripleLiveBrowsers(){
+  const nb = nativeBridge();
+  if (!nb || !nb.openBrowserSlot){
+    console.warn('[LIVE] openBrowserSlot unavailable — single-browser fallback');
+    return;
+  }
+  const specs = [
+    { key: 'monC', o: monClaude, url: 'https://claude.ai/' },
+    { key: 'monL', o: monChatGPT, url: 'https://chatgpt.com/' },
+    { key: 'monR', o: monGrok, url: 'https://grok.x.ai/' }
+  ];
+  specs.forEach((s, i) => {
+    try {
+      nb.openBrowserSlot(s.key, s.o && s.o.userData.homeUrl || s.url);
+      const st = s.o && s.o.element.querySelector('.slotStatus');
+      if (st) st.textContent = 'Live';
+      const ph = s.o && s.o.element.querySelector('.slotPlaceholder');
+      const cv = s.o && s.o.element.querySelector('canvas.slotLive');
+      if (cv) cv.style.display = 'block';
+      if (ph) ph.style.opacity = '0.15';
+    } catch (e) { console.warn('live', s.key, e); }
+  });
+  try { nb.setActiveBrowserSlot('monC'); } catch {}
+  window._tripleLive = true;
+  toast('Claude · ChatGPT · Grok live');
+}
+function paintSlotFrame(slot){
+  const nb = nativeBridge(); if (!nb) return;
+  let b64 = '';
+  try { b64 = (nb.latestFrameSlot && nb.latestFrameSlot(slot)) || ''; } catch { return; }
+  if (!b64) return;
+  const map = { monC: monClaude, monL: monChatGPT, monR: monGrok };
+  const o = map[slot]; if (!o) return;
+  const cv = o.element.querySelector('canvas.slotLive'); if (!cv) return;
+  const ctx = cv.getContext('2d'); if (!ctx) return;
+  const img = new Image();
+  img.onload = () => { try { ctx.drawImage(img, 0, 0, cv.width, cv.height); } catch {} };
+  img.src = 'data:image/jpeg;base64,' + b64;
+}
+addEventListener('skvision-frame-slot', (ev) => {
+  const slot = ev.detail && ev.detail.slot;
+  if (slot) paintSlotFrame(slot);
+});
+
 function paintPanelFrame(){
   const nb = nativeBridge(); if (!nb || !panelTexOn) return;
   /* Skip decode when browser panel not visible */
@@ -1527,8 +1598,16 @@ function syncCurveMeshXform(o){
 
 /** Place panel in world direction at distance; upright face; keep rot offsets. */
 function place(o, dir, dist){
+  /* Phase 12.4.7: block place() on workspace monitors after boot — root cause of row jumps */
+  if (window._workspaceBooted){
+    const mons = [typeof monClaude!=='undefined'&&monClaude, typeof monChatGPT!=='undefined'&&monChatGPT, typeof monGrok!=='undefined'&&monGrok, typeof monGitHub!=='undefined'&&monGitHub].filter(Boolean);
+    if (mons.indexOf(o) >= 0){
+      console.warn('[XFORM-BLOCK] place() refused on monitor', o.userData&&o.userData.panelId, new Error().stack.split('\n').slice(0,4).join(' | '));
+      return;
+    }
+  }
   const d = dir.clone();
-  d.y = d.y; /* allow slight vertical */
+  d.y = d.y;
   if (d.lengthSq() < 1e-8) d.copy(horizontalFwd());
   d.normalize();
   o.userData.dist = dist;
@@ -2091,8 +2170,12 @@ const acts = {
     MFSM.active = key;
     window._activeSlot = key;
     SWM.activeId = panelIdOf(o);
-    setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
-    /* Deterministic enforce: restore all poses + visibility rules */
+    try {
+      const nb = nativeBridge();
+      if (nb && nb.setActiveBrowserSlot) nb.setActiveBrowserSlot(key);
+    } catch {}
+    /* Do not resize/move web panel for triple-live */
+    if (!window._tripleLive) setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
     MFSM.enforce();
     if (appBar) restoreLockedXform(appBar);
     if (kb) restoreLockedXform(kb);
@@ -2154,7 +2237,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.6'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.7'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2737,9 +2820,16 @@ const MFSM = {
       const o = map[k]; if (!o) return;
       this.applyPose(k);
       if (k === this.active){
-        o.userData._focusHidden = true;
-        if (o.element) o.element.hidden = true;
-        o.visible = false;
+        /* Phase 12.4.7: keep all monitors visible when triple-live; only mark active for input */
+        o.userData._focusHidden = false;
+        if (window._tripleLive){
+          if (o.element){ o.element.hidden = false; o.element.style.opacity = '1'; }
+          o.visible = true;
+        } else {
+          o.userData._focusHidden = true;
+          if (o.element) o.element.hidden = true;
+          o.visible = false;
+        }
       } else if (!o.userData._userHidden){
         o.userData._focusHidden = false;
         if (o.element){
@@ -3100,7 +3190,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.6'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.7'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -3117,6 +3207,8 @@ function applyDefaultWorkspace(){
   } catch (e) { console.warn(e); }
   toast('Workspace ready · upright monitors');
   try { MFSM.captureAll(); MFSM.active = null; } catch {}
+  window._workspaceBooted = true;
+  try { startTripleLiveBrowsers(); } catch (e) { console.warn('triple live', e); }
   saveLayout();
 }
 
@@ -3202,7 +3294,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.6'){
+  if (ver !== '12.4.7'){
     applyDefaultWorkspace();
     return false;
   }
@@ -3378,6 +3470,19 @@ function loop(now){
   if (world === 'space') drawEnv();
   drawFx(dt);
   /* Phase 10.6: sync Three visibility with DOM hidden to cut CSS3D cost */
+  /* Phase 12.4.7: pose integrity — restore monitors if an unknown writer moved them */
+  if (window._workspaceBooted && typeof MFSM !== 'undefined' && MFSM.poses){
+    const map = MFSM.map();
+    Object.keys(map).forEach(k => {
+      const o = map[k]; const P = MFSM.poses[k];
+      if (!o || !P || (o.userData && o.userData._dragLock)) return;
+      const d = Math.hypot(o.position.x - P.x, o.position.y - P.y, o.position.z - P.z);
+      if (d > 2){
+        console.warn('[XFORM-DRIFT]', k, 'delta', d.toFixed(1), 'restoring — writer unknown unless logged above');
+        MFSM.applyPose(k);
+      }
+    });
+  }
   for (let i = 0; i < panels.length; i++){
     const o = panels[i];
     const vis = !!(o.element && !o.element.hidden);
