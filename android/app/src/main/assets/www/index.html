@@ -1198,9 +1198,11 @@ function slotKeyForPanel(o){
 }
 function panelNormFromXY(sx, sy){
   const hit = panelUnderCursor(sx, sy);
-  if (!hit) return panelContentUV(web, sx, sy);
-  /* Route input to the live engine for this monitor */
+  /* Phase 12.4.9: no hit = no website click (do not fall back to global web) */
+  if (!hit) return null;
+  /* Only browser monitors get UV → WebView; chrome/appBar/kb return null here */
   const sk = slotKeyForPanel(hit);
+  if (!sk && hit !== web) return null;
   if (sk && window._tripleLive){
     try {
       const nb = nativeBridge();
@@ -1209,7 +1211,7 @@ function panelNormFromXY(sx, sy){
       if (typeof MFSM !== 'undefined') MFSM.active = sk;
     } catch {}
   }
-  const uv = panelContentUV(hit, sx, sy);
+  const uv = panelContentUV(hit === web ? web : hit, sx, sy);
   if (uv) uv._panel = hit;
   return uv;
 }
@@ -1642,16 +1644,16 @@ function syncCurveMeshXform(o){
 
 /** Place panel in world direction at distance; upright face; keep rot offsets. */
 function place(o, dir, dist){
-  /* Phase 12.4.7: block place() on workspace monitors after boot — root cause of row jumps */
+  /* Phase 12.4.9: block *accidental* place on monitors, but allow intentional drag */
   if (window._workspaceBooted){
     const mons = [typeof monClaude!=='undefined'&&monClaude, typeof monChatGPT!=='undefined'&&monChatGPT, typeof monGrok!=='undefined'&&monGrok, typeof monGitHub!=='undefined'&&monGitHub].filter(Boolean);
-    if (mons.indexOf(o) >= 0){
-      console.warn('[XFORM-BLOCK] place() refused on monitor', o.userData&&o.userData.panelId, new Error().stack.split('\n').slice(0,4).join(' | '));
+    const allowed = (o && o.userData && o.userData._dragLock) || (typeof drag !== 'undefined' && drag && drag.o === o);
+    if (mons.indexOf(o) >= 0 && !allowed){
+      console.warn('[XFORM-BLOCK] place() refused on monitor (no dragLock)', o.userData&&o.userData.panelId);
       return;
     }
   }
   const d = dir.clone();
-  d.y = d.y;
   if (d.lengthSq() < 1e-8) d.copy(horizontalFwd());
   d.normalize();
   o.userData.dist = dist;
@@ -2178,82 +2180,53 @@ const acts = {
     const key = e.dataset.slot;
     const o = map[key];
     if (!o) return;
-    o.userData._userHidden = false; /* Open clears intentional close */
-    MFSM.gen++;
-    const myGen = MFSM.gen;
-    /* Capture poses BEFORE any browser open side effects */
-    MFSM.captureAll();
-    if (appBar) lockPanelXform(appBar, 'pre-focus');
-    if (kb) lockPanelXform(kb, 'pre-focus');
-
-    /* Clear previous active preview chrome */
-    if (MFSM.active && MFSM.active !== key && map[MFSM.active]){
-      const prevO = map[MFSM.active];
-      const st = prevO.element.querySelector('.slotStatus');
-      if (st) st.textContent = 'Select to open';
-      prevO.element.querySelector('.slotPreview')?.classList.remove('live');
-    }
-
-    const url = o.userData.homeUrl;
-    const nb = nativeBridge();
-    if (nb){
-      try {
-        setPanelTextureMode(true, { bringFront: false });
-        bindPanelInput();
-        nb.openBrowser(url);
-      } catch (err) { console.warn(err); }
-    } else {
-      try {
-        setPanelTextureMode(false, { bringFront: false });
-        openWebIframe(url, true);
-      } catch (err) { console.warn(err); }
-    }
-
-    if (myGen !== MFSM.gen) return;
-
+    /* Phase 12.4.9: Focus MUST NOT move any panel. Only switch input target. */
+    o.userData._userHidden = false;
+    if (o.element) o.element.hidden = false;
+    o.visible = true;
     MFSM.active = key;
     window._activeSlot = key;
     SWM.activeId = panelIdOf(o);
     try {
       const nb = nativeBridge();
-      if (nb && nb.setActiveBrowserSlot) nb.setActiveBrowserSlot(key);
-    } catch {}
-    /* Do not resize/move web panel for triple-live */
-    if (!window._tripleLive) setPanelSize(web, o.userData.panelW || 640, o.userData.panelH || 420);
-    MFSM.enforce();
-    if (appBar) restoreLockedXform(appBar);
-    if (kb) restoreLockedXform(kb);
-
+      if (nb){
+        if (nb.setActiveBrowserSlot) nb.setActiveBrowserSlot(key);
+        /* Ensure this slot's engine is running (no-op if already live) */
+        if (nb.openBrowserSlot && o.userData.homeUrl)
+          nb.openBrowserSlot(key, o.userData.homeUrl);
+        setPanelTextureMode(true, { bringFront: false });
+        bindPanelInput();
+      }
+    } catch (err) { console.warn(err); }
     const st = o.element.querySelector('.slotStatus');
     if (st) st.textContent = 'Live';
     o.element.querySelector('.slotPreview')?.classList.add('live');
-    MFSM.log('slotFocus');
-    /* Re-enforce briefly to defeat async native callbacks */
-    setTimeout(() => { if (myGen === MFSM.gen) MFSM.enforce(); }, 50);
-    setTimeout(() => { if (myGen === MFSM.gen) MFSM.enforce(); }, 200);
-    toast(o.userData.slotTitle);
+    MFSM.log('slotFocus-no-move');
+    toast(o.userData.slotTitle || key);
   },
   slotClose: e => {
     const map = MFSM.map();
     const key = e.dataset.slot;
     const o = map[key];
-    MFSM.captureAll();
+    /* Phase 12.4.9: Close only hides this panel. Never moves siblings. */
     if (o){
-      o.userData._userHidden = true; /* intentional user close */
-      const st = o.element.querySelector('.slotStatus');
-      if (st) st.textContent = 'Select to open';
-      o.element.querySelector('.slotPreview')?.classList.remove('live');
+      o.userData._userHidden = true;
+      if (o.element) o.element.hidden = true;
+      o.visible = false;
+      const st = o.element && o.element.querySelector('.slotStatus');
+      if (st) st.textContent = 'Closed';
+      o.element && o.element.querySelector('.slotPreview')?.classList.remove('live');
+      try {
+        const nb = nativeBridge();
+        if (nb && nb.closeBrowserSlot) nb.closeBrowserSlot(key);
+      } catch {}
     }
     if (MFSM.active === key){
       MFSM.active = null;
       window._activeSlot = null;
       SWM.activeId = null;
-      try { setPanelTextureMode(false, { bringFront: false }); } catch {}
     }
-    MFSM.captureAll();
-    MFSM.enforce();
-    /* closed panel stays hidden via _userHidden */
-    MFSM.log('slotClose');
+    MFSM.log('slotClose-no-move');
   },
   launchApp: e => {
     const idx = parseInt(e.dataset.idx, 10);
@@ -2281,7 +2254,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.8'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.9'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2389,10 +2362,13 @@ function isPanelChrome(o, x, y){
   return (y - r.top) < Math.min(56, r.height * 0.18);
 }
 function startDrag(kind, o, x, y){
+  if (!o) return;
   if (kind === 'panel'){
+    o.userData._dragLock = true; /* prevent XFORM-BLOCK and drift restore */
     const c = scrOf(o.position);
     drag = {kind, o, ox: c[0] - x, oy: c[1] - y, span0: 0, grabX: x, grabY: y};
     o.element.classList.add('held', 'grabbing');
+    gestureMode = 'drag';
   } else {
     drag = {kind, o, x0: x, y0: y, ry: o.rotation.y, rx: o.rotation.x, span0: 0};
     o.userData.spin = false;
@@ -2400,12 +2376,52 @@ function startDrag(kind, o, x, y){
 }
 function endDrag(){
   if (!drag) return;
-  if (drag.kind === 'panel') drag.o.element.classList.remove('held', 'grabbing'); else setTimeout(((o) => () => o.userData.spin = true)(drag.o), 2500);
+  if (drag.kind === 'panel'){
+    drag.o.element.classList.remove('held', 'grabbing');
+    drag.o.userData._dragLock = false;
+    try {
+      if (typeof MFSM !== 'undefined'){
+        /* Update frozen pose for this panel only */
+        const map = MFSM.map();
+        for (const k of Object.keys(map)){
+          if (map[k] === drag.o){
+            MFSM.poses[k] = {
+              x: drag.o.position.x, y: drag.o.position.y, z: drag.o.position.z,
+              qx: drag.o.quaternion.x, qy: drag.o.quaternion.y, qz: drag.o.quaternion.z, qw: drag.o.quaternion.w,
+              dist: drag.o.userData.dist,
+              rot: Object.assign({}, drag.o.userData.rot || {x:0,y:0,z:0}),
+              userHidden: !!drag.o.userData._userHidden
+            };
+          }
+        }
+      }
+      lockPanelXform(drag.o, 'post-drag');
+      saveLayout();
+    } catch (e) { console.warn('endDrag save', e); }
+  } else setTimeout(((o) => () => o.userData.spin = true)(drag.o), 2500);
+  if (gestureMode === 'drag') gestureMode = null;
   drag = null;
 }
 function dragTo(x, y){
-  if (drag.kind === 'panel') place(drag.o, rayDir(x + drag.ox, y + drag.oy), drag.o.userData.dist);
-  else { drag.o.rotation.y = drag.ry + (x - drag.x0) * .012; drag.o.rotation.x = drag.rx + (y - drag.y0) * .012; }
+  if (!drag) return;
+  if (drag.kind === 'panel'){
+    drag.o.userData._dragLock = true;
+    /* Move only this panel — position from ray, keep quaternion (no reorient during drag) */
+    const dir = rayDir(x + drag.ox, y + drag.oy);
+    if (dir.lengthSq() < 1e-8) return;
+    dir.normalize();
+    const dist = drag.o.userData.dist || 1400;
+    const nx = dir.x * dist, ny = dir.y * dist, nz = dir.z * dist;
+    if (window._xformLog){
+      console.log('[XFORM-WRITE] dragTo', drag.o.userData && drag.o.userData.panelId,
+        'from', drag.o.position.x.toFixed(0), 'to', nx.toFixed(0), ny.toFixed(0), nz.toFixed(0));
+    }
+    drag.o.position.set(nx, ny, nz);
+    try { syncCurveMeshXform(drag.o); } catch {}
+  } else {
+    drag.o.rotation.y = drag.ry + (x - drag.x0) * .012;
+    drag.o.rotation.x = drag.rx + (y - drag.y0) * .012;
+  }
 }
 function twoHandScale(span){
   if (!drag.span0){ drag.span0 = span; drag.d0 = drag.kind === 'panel' ? drag.o.userData.dist : drag.o.scale.x; }
@@ -2593,8 +2609,18 @@ function pinchStart(size){
     o.element.classList.add('held');
     return;
   }
-  /* 1) UI buttons under cursor */
+  /* 1) UI buttons (Focus/Close/More/etc) — highest priority after resize grip */
   const t = hoverEl || pick(cur.x, cur.y);
+  if (t && t.dataset.act && t.dataset.act !== 'panelResize' && t.dataset.act !== 'panelRotate'){
+    gestureMode = 'button';
+    pinching = true;
+    const act = t.dataset.act;
+    try {
+      if (acts[act]) acts[act](t);
+      else if (typeof handleAct === 'function') handleAct(t);
+    } catch (err) { console.warn('button act', act, err); }
+    return;
+  }
   if (t && t.dataset.act === 'panelResize' && t._obj){
     const o = t._obj;
     if (o) o.userData._dragLock = true; resizeState = { o, edge: t.dataset.edge, x0: cur.x, y0: cur.y, w0: o.userData.panelW || o.element.offsetWidth, h0: o.userData.panelH || o.element.offsetHeight };
@@ -2623,10 +2649,10 @@ function pinchStart(size){
       INPUT_DIAG.uv++;
       INPUT_DIAG.line = `pinch uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)} px=${uv._px},${uv._py}`;
       panelInteract = true; browserFocus = true;
+      gestureMode = 'interact';
       panelGesture.dragAcc = 0;
       panelGesture.scrolling = false;
       panelGesture.downUv = { nx: uv.nx, ny: uv.ny };
-      /* Do not front(web) — repositions workspace (Phase 12.4.5) */
       sendBrowserPointer('down', uv.nx, uv.ny);
       lastPtr = { nx: uv.nx, ny: uv.ny };
       touchMark(uv);
@@ -2651,6 +2677,9 @@ function pinchStart(size){
   }
 }
 function pinchEnd(){
+  if (gestureMode === 'button'){
+    gestureMode = null; pinching = false; pend = null; return;
+  }
   if (gestureMode === 'resize' || gestureMode === 'rotate'){
     if (resizeState && resizeState.o){
       resizeState.o.userData._dragLock = false;
@@ -2660,13 +2689,11 @@ function pinchEnd(){
     }
     gestureMode = null; resizeState = null; rotState = null; pinching = false; return;
   }
-  if (panelInteract && panelTexOn){
+  if (panelInteract && (panelTexOn || window._tripleLive)){
     const scrolling = panelGesture.scrolling || panelGesture.dragAcc > 12;
     let uv = panelNormFromXY(cur.x, cur.y) || lastPtr;
-    /* Stable click: release near the original down UV if movement was tiny */
     if (!scrolling && panelGesture.downUv) uv = panelGesture.downUv;
-    if (!uv) uv = { nx: 0.5, ny: 0.5 };
-    sendBrowserPointer('up', uv.nx, uv.ny);
+    if (uv) sendBrowserPointer('up', uv.nx, uv.ny);
     touchMark(uv);
     panelInteract = false;
     lastPtr = null;
@@ -2744,7 +2771,7 @@ function handle(dt){
     st.o.position.copy(pos);
     syncCurveMeshXform(st.o);
   }
-  if (pinching && panelInteract && panelTexOn){
+  if (pinching && panelInteract && (panelTexOn || window._tripleLive)){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv && lastPtr){
       /* Phase 10.6: low-pass UV deltas to cut hand jitter without large lag */
@@ -3256,7 +3283,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.8'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.9'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -3363,7 +3390,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.8'){
+  if (ver !== '12.4.9'){
     applyDefaultWorkspace();
     return false;
   }
@@ -3540,25 +3567,15 @@ function loop(now){
   drawFx(dt);
   /* Phase 10.6: sync Three visibility with DOM hidden to cut CSS3D cost */
   /* Phase 12.4.7: pose integrity — restore monitors if an unknown writer moved them */
-  if (window._workspaceBooted && typeof MFSM !== 'undefined' && MFSM.poses && !(typeof SWM !== 'undefined' && SWM.fixed)){
+  /* Phase 12.4.9: do NOT auto-snap poses every frame (broke window drag).
+     Drift is logged only; intentional drag updates MFSM poses on endDrag. */
+  if (window._xformLog && window._workspaceBooted && typeof MFSM !== 'undefined' && MFSM.poses && !SWM.fixed){
     const map = MFSM.map();
     Object.keys(map).forEach(k => {
       const o = map[k]; const P = MFSM.poses[k];
       if (!o || !P || (o.userData && o.userData._dragLock)) return;
       const d = Math.hypot(o.position.x - P.x, o.position.y - P.y, o.position.z - P.z);
-      if (d > 5){
-        console.warn('[XFORM-DRIFT]', k, 'delta', d.toFixed(1), 'writer unknown — restoring world pose');
-        MFSM.applyPose(k);
-      }
-    });
-    /* Also keep appBar/kb stable in world mode */
-    [appBar, kb].filter(Boolean).forEach(o => {
-      if (!o || !o.userData || o.userData._dragLock || !o.userData._lockedXform) return;
-      const L = o.userData._lockedXform;
-      if (L.pos && o.position.distanceTo(L.pos) > 5){
-        o.position.copy(L.pos);
-        if (L.quat) o.quaternion.copy(L.quat);
-      }
+      if (d > 8) console.warn('[XFORM-DRIFT-LOG]', k, 'delta', d.toFixed(1));
     });
   }
   for (let i = 0; i < panels.length; i++){

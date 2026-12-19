@@ -69,6 +69,11 @@ class SKVisionBridge(private val host: MainActivity) {
     }
 
     @JavascriptInterface
+    fun closeBrowserSlot(slot: String?) {
+        host.runOnUiThread { host.closePanelBrowserSlot(slot ?: "monC") }
+    }
+
+    @JavascriptInterface
     fun browserNewTab(url: String?) {
         host.runOnUiThread { host.panelNavigate(url ?: "https://www.google.com/") }
     }
