@@ -201,8 +201,8 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .rotH{display:none !important}
 /* Professional larger BR resize grip */
 .rz-br{
-  position:absolute;right:0;bottom:0;width:56px;height:56px;z-index:20;
-  border-radius:12px 0 22px 0;
+  position:absolute;right:0;bottom:0;width:36px;height:36px;z-index:20;
+  border-radius:10px 0 16px 0;
   background:
     linear-gradient(135deg, transparent 48%, rgba(0,220,255,.3) 48%, rgba(0,220,255,.3) 54%, transparent 54%),
     linear-gradient(135deg, transparent 60%, rgba(0,220,255,.45) 60%, rgba(0,220,255,.45) 66%, transparent 66%),
@@ -455,7 +455,7 @@ function makePanel(html, w, cls, dist){
   o.userData.dist = dist || 1600;
   o.userData.panelW = w;
   o.userData.panelH = null;
-  o.userData.resize = { enabled: true, handles: ['l','r','t','b'], aspectLock: false, minW: 280, maxW: 1200, minH: 200, maxH: 900 };
+  o.userData.resize = { enabled: true, handles: ['l','r','t','b'], aspectLock: false, minW: 280, maxW: 1600, minH: 200, maxH: 1200 };
   o.userData.surface = { type: 'flat', curvature: 0 };
   o.userData.rot = { y: 0, x: 0 };
   el._obj = o; scene.add(o); panels.push(o);
@@ -465,28 +465,40 @@ function makePanel(html, w, cls, dist){
 function attachPanelChrome(o){
   const el = o.element;
   if (el.querySelector('.rz-br')) return;
-  /* Phase 12.4.5: single bottom-right drag resize handle (no +/- , no edge strips) */
   const h = document.createElement('div');
   h.className = 'rz-br';
   h.dataset.edge = 'br';
   h.dataset.act = 'panelResize';
-  h.title = 'Drag to resize';
+  h.title = 'Pinch-drag to resize';
   h._obj = o;
   el.appendChild(h);
+  updateResizeGripSize(o);
+}
+/** Phase 12.4.10: grip scales with panel size (min 28, max 48). */
+function updateResizeGripSize(o){
+  if (!o || !o.element) return;
+  const h = o.element.querySelector('.rz-br');
+  if (!h) return;
+  const pw = o.userData.panelW || o.element.offsetWidth || 400;
+  const sz = Math.round(Math.min(48, Math.max(28, pw * 0.07)));
+  h.style.width = sz + 'px';
+  h.style.height = sz + 'px';
 }
 function setPanelSize(o, w, h){
   const r = o.userData.resize || {};
-  const nw = Math.min(r.maxW || 1200, Math.max(r.minW || 280, w|0));
+  const maxW = r.maxW || 1600, maxH = r.maxH || 1200;
+  const nw = Math.min(maxW, Math.max(r.minW || 280, w|0));
   let nh = h;
-  if (nh != null) nh = Math.min(r.maxH || 900, Math.max(r.minH || 200, nh|0));
+  if (nh != null) nh = Math.min(maxH, Math.max(r.minH || 200, nh|0));
   o.userData.panelW = nw;
   o.element.style.width = nw + 'px';
   if (nh != null){
     o.userData.panelH = nh;
     o.element.style.height = nh + 'px';
-    const box = o.element.querySelector('.wbox, .scr');
-    if (box) box.style.height = Math.max(120, nh - 100) + 'px';
+    const box = o.element.querySelector('.wbox, .scr, .slotPreview');
+    if (box) box.style.height = Math.max(120, nh - 56) + 'px';
   }
+  updateResizeGripSize(o);
   updateCurveMesh(o);
 }
 function rotatePanel(o, dy, dx){
@@ -1073,12 +1085,19 @@ function setPanelTextureMode(on, opts){
   if (c) c.style.display = on ? 'block' : 'none';
   if (f) f.style.display = on ? 'none' : 'block';
   if (tip) tip.style.display = on ? 'none' : '';
-  /* Phase 12.4: do not call front(web) — that snaps panel to camera and steals layout */
+  /* Phase 12.4.10: triple-live paints into slot canvases — never unhide global web
+     (that caused duplicate windows: blank slot + live web). */
   if (on){
-    if (opts.bringFront) front(web);
-    else showPanelVisual(web);
-    browserFocus = true;
-    bindPanelInput();
+    if (window._tripleLive){
+      if (web && web.element) web.element.hidden = true;
+      browserFocus = true;
+      bindPanelInput();
+    } else {
+      if (opts.bringFront) front(web);
+      else showPanelVisual(web);
+      browserFocus = true;
+      bindPanelInput();
+    }
   } else {
     browserFocus = false;
   }
@@ -1109,6 +1128,7 @@ function startTripleLiveBrowsers(){
   });
   try { nb.setActiveBrowserSlot('monC'); } catch {}
   window._tripleLive = true;
+  if (web && web.element) web.element.hidden = true;
   toast('Claude · ChatGPT · Grok live');
 }
 function paintSlotFrame(slot){
@@ -2254,7 +2274,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.9'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.10'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2377,25 +2397,46 @@ function startDrag(kind, o, x, y){
 function endDrag(){
   if (!drag) return;
   if (drag.kind === 'panel'){
-    drag.o.element.classList.remove('held', 'grabbing');
-    drag.o.userData._dragLock = false;
+    const o = drag.o;
+    o.element.classList.remove('held', 'grabbing');
+    /* Phase 12.4.10: upright recovery when panel is roughly in front of the user */
+    try {
+      const toCam = camera.position.clone().sub(o.position);
+      const horiz = new THREE.Vector3(toCam.x, 0, toCam.z);
+      if (horiz.lengthSq() > 1e-4){
+        const face = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion);
+        face.y = 0;
+        if (face.lengthSq() > 1e-6) face.normalize();
+        const want = horiz.normalize();
+        /* If facing away or rolled, recover upright toward camera */
+        const dot = face.dot(want);
+        const e = new THREE.Euler().setFromQuaternion(o.quaternion, 'YXZ');
+        const rolled = Math.abs(e.z) > 0.25 || Math.abs(e.x) > 0.55;
+        if (dot < 0.35 || rolled){
+          o.userData.rot = { x: 0, y: 0, z: 0 };
+          uprightFaceToward(o, camera.position.clone());
+          o.userData.baseQuat = o.quaternion.clone();
+          console.log('[ORIENT] upright recovery', o.userData && o.userData.panelId);
+        }
+      }
+    } catch (err) { console.warn('orient recover', err); }
+    o.userData._dragLock = false;
     try {
       if (typeof MFSM !== 'undefined'){
-        /* Update frozen pose for this panel only */
         const map = MFSM.map();
         for (const k of Object.keys(map)){
-          if (map[k] === drag.o){
+          if (map[k] === o){
             MFSM.poses[k] = {
-              x: drag.o.position.x, y: drag.o.position.y, z: drag.o.position.z,
-              qx: drag.o.quaternion.x, qy: drag.o.quaternion.y, qz: drag.o.quaternion.z, qw: drag.o.quaternion.w,
-              dist: drag.o.userData.dist,
-              rot: Object.assign({}, drag.o.userData.rot || {x:0,y:0,z:0}),
-              userHidden: !!drag.o.userData._userHidden
+              x: o.position.x, y: o.position.y, z: o.position.z,
+              qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
+              dist: o.userData.dist,
+              rot: Object.assign({}, o.userData.rot || {x:0,y:0,z:0}),
+              userHidden: !!o.userData._userHidden
             };
           }
         }
       }
-      lockPanelXform(drag.o, 'post-drag');
+      lockPanelXform(o, 'post-drag');
       saveLayout();
     } catch (e) { console.warn('endDrag save', e); }
   } else setTimeout(((o) => () => o.userData.spin = true)(drag.o), 2500);
@@ -2752,11 +2793,18 @@ function handle(dt){
   if (gestureMode === 'resize' && resizeState && pinching){
     const st = resizeState, dx = cur.x - st.x0, dy = cur.y - st.y0;
     let nw = st.w0, nh = st.h0;
-    /* Bottom-right drag: right+down grows; keep panel origin (top-left) stable */
-    if (st.edge === 'br' || st.edge === 'r') nw = st.w0 + dx * 1.25;
-    if (st.edge === 'l') nw = st.w0 - dx * 1.25;
-    if (st.edge === 'br' || st.edge === 'b') nh = st.h0 + dy * 1.25;
-    if (st.edge === 't') nh = st.h0 - dy * 1.25;
+    /* Continuous BR pinch-drag: outward enlarges, inward shrinks; position fixed */
+    const scale = 1.6; /* screen-px → panel-px sensitivity */
+    if (st.edge === 'br' || st.edge === 'r') nw = st.w0 + dx * scale;
+    if (st.edge === 'l') nw = st.w0 - dx * scale;
+    if (st.edge === 'br' || st.edge === 'b') nh = st.h0 + dy * scale;
+    if (st.edge === 't') nh = st.h0 - dy * scale;
+    /* Prefer proportional growth from BR corner */
+    if (st.edge === 'br' && st.w0 > 0 && st.h0 > 0){
+      const sx = nw / st.w0, sy = nh / st.h0;
+      const s = Math.max(sx, sy);
+      nw = st.w0 * s; nh = st.h0 * s;
+    }
     const pos = st.o.position.clone();
     setPanelSize(st.o, nw, nh);
     st.o.position.copy(pos); /* resize must not move panel center/origin in world */
@@ -3161,25 +3209,64 @@ function openAppManager(){
   saveLauncher(); renderDock(); toast('Added ' + name);
 }
 
+function hostOf(u){
+  try { return new URL(u.startsWith('http') ? u : 'https://' + u).hostname.replace(/^www\./,''); } catch { return ''; }
+}
+function slotKeyOf(o){
+  if (o === monClaude) return 'monC';
+  if (o === monChatGPT) return 'monL';
+  if (o === monGrok) return 'monR';
+  if (o === monGitHub) return 'monGH';
+  return null;
+}
 function launchAppItem(it){
   if (!it) return;
   if (it.action === 'yt' || /youtube\.com|youtu\.be/i.test(it.url || '')){
     const id = parseId(it.url || '');
     if (id){ loadYT(id); if (vid){ vid.element.hidden = false; front(vid); } }
-    else { openWeb(it.url || 'https://m.youtube.com/'); front(web); }
+    else { openWebInSingleWindow(it.url || 'https://m.youtube.com/'); }
     return;
   }
   if (it.action === 'stocks'){ if (stocks){ stocks.element.hidden = false; front(stocks); } return; }
   const url = it.url || 'https://www.google.com/';
-  /* Prefer matching monitor slot when possible */
+  const host = hostOf(url);
   const slots = [monClaude, monChatGPT, monGrok, monGitHub];
-  const hit = slots.find(s => s && s.userData.homeUrl && url.indexOf(s.userData.homeUrl.replace(/https?:\/\//,'').split('/')[0]) >= 0);
+  /* Match by hostname so one app = one monitor, never also open global web */
+  const hit = slots.find(s => {
+    if (!s || !s.userData.homeUrl) return false;
+    const sh = hostOf(s.userData.homeUrl);
+    return sh && host && (host === sh || host.endsWith('.' + sh) || sh.endsWith('.' + host));
+  });
   if (hit){
-    const key = hit === monClaude ? 'monC' : hit === monChatGPT ? 'monL' : hit === monGrok ? 'monR' : 'monGH';
-    acts.slotFocus({ dataset: { slot: key } });
+    hit.userData._userHidden = false;
+    if (hit.element) hit.element.hidden = false;
+    hit.visible = true;
+    acts.slotFocus({ dataset: { slot: slotKeyOf(hit) } });
+    /* Ensure global web stays hidden to avoid duplicates */
+    if (web && web.element) web.element.hidden = true;
     return;
   }
-  openWeb(url); front(web);
+  openWebInSingleWindow(url);
+}
+/** Open a URL in the shared web panel only — never leave a second blank slot visible for the same app. */
+function openWebInSingleWindow(url){
+  if (web && web.element) web.element.hidden = false;
+  openWeb(url, true);
+  /* front only the web panel; do not touch monitor slots */
+  if (web){
+    showPanelVisual(web);
+    /* place in front without moving monitors */
+    try {
+      const d = flatFwd();
+      if (!window._workspaceBooted) place(web, d, web.userData.dist || 1500);
+      else {
+        /* soft bring-to-view without place-on-monitors side effects */
+        const dir = flatFwd();
+        web.position.copy(dir.normalize().multiplyScalar(web.userData.dist || 1500));
+        reorientPanel(web);
+      }
+    } catch {}
+  }
 }
 
 function notifAccessEnabled(){
@@ -3283,7 +3370,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.9'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.10'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -3390,7 +3477,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.9'){
+  if (ver !== '12.4.10'){
     applyDefaultWorkspace();
     return false;
   }
