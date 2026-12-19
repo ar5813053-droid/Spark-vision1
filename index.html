@@ -201,14 +201,14 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .rotH{display:none !important}
 /* Professional larger BR resize grip */
 .rz-br{
-  position:absolute;right:2px;bottom:2px;width:44px;height:44px;z-index:12;
-  border-radius:10px 0 20px 0;
+  position:absolute;right:0;bottom:0;width:56px;height:56px;z-index:20;
+  border-radius:12px 0 22px 0;
   background:
-    linear-gradient(135deg, transparent 52%, rgba(0,220,255,.25) 52%, rgba(0,220,255,.25) 58%, transparent 58%),
-    linear-gradient(135deg, transparent 64%, rgba(0,220,255,.4) 64%, rgba(0,220,255,.4) 70%, transparent 70%),
-    linear-gradient(135deg, transparent 76%, rgba(0,230,255,.75) 76%);
-  border:1px solid rgba(0,220,255,.55);
-  box-shadow:inset 0 0 0 1px rgba(0,0,0,.25);
+    linear-gradient(135deg, transparent 48%, rgba(0,220,255,.3) 48%, rgba(0,220,255,.3) 54%, transparent 54%),
+    linear-gradient(135deg, transparent 60%, rgba(0,220,255,.45) 60%, rgba(0,220,255,.45) 66%, transparent 66%),
+    linear-gradient(135deg, transparent 72%, rgba(0,240,255,.85) 72%);
+  border:1px solid rgba(0,220,255,.65);
+  box-shadow:0 0 12px rgba(0,220,255,.25), inset 0 0 0 1px rgba(0,0,0,.25);
   pointer-events:auto;touch-action:none;cursor:nwse-resize;
 }
 .rz-br:hover,.rz-br.hover{
@@ -234,7 +234,7 @@ button.sel{border-color:var(--acc);color:var(--acc)}
   padding:0;margin:0;flex-wrap:nowrap;width:max-content;height:40px;
   background:transparent;overflow:visible;
 }
-.abarp .grab{display:none}
+.abarp .grab{display:flex;height:22px;margin-bottom:2px;cursor:grab}
 
 .abar .dico{
   width:40px;height:40px;min-height:40px;min-width:40px;border-radius:12px;
@@ -1167,8 +1167,51 @@ addEventListener('skvision-frame', () => paintPanelFrame());
  * and fixed 14%/12% chrome insets do not match the true content face.
  * Path: screen (sx,sy) → ray → panel plane → local XY → content rectangle → UV [0,1].
  */
+/** Phase 12.4.8: UV from the panel under the ray (not always global web). */
+function panelUnderCursor(sx, sy){
+  /* Prefer live monitors, then web, then any panel with content */
+  const candidates = [monClaude, monChatGPT, monGrok, monGitHub, web, appBar, kb].filter(Boolean);
+  let best = null, bestT = 1e9;
+  const origin = camera.position.clone();
+  const dir = rayDir(sx, sy);
+  for (const o of candidates){
+    if (!o || !o.element || o.element.hidden || !o.visible) continue;
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion).normalize();
+    const den = n.dot(dir);
+    if (Math.abs(den) < 1e-5) continue;
+    const t = n.dot(o.position.clone().sub(origin)) / den;
+    if (t < 0.05 || t > bestT) continue;
+    const local = o.worldToLocal(origin.clone().add(dir.clone().multiplyScalar(t)));
+    const pw = (o.element.offsetWidth || 400) / 2, ph = (o.element.offsetHeight || 300) / 2;
+    if (Math.abs(local.x) <= pw + 20 && Math.abs(local.y) <= ph + 20){
+      best = o; bestT = t;
+    }
+  }
+  return best;
+}
+function slotKeyForPanel(o){
+  if (o === monClaude) return 'monC';
+  if (o === monChatGPT) return 'monL';
+  if (o === monGrok) return 'monR';
+  if (o === monGitHub) return 'monGH';
+  return null;
+}
 function panelNormFromXY(sx, sy){
-  return panelContentUV(web, sx, sy);
+  const hit = panelUnderCursor(sx, sy);
+  if (!hit) return panelContentUV(web, sx, sy);
+  /* Route input to the live engine for this monitor */
+  const sk = slotKeyForPanel(hit);
+  if (sk && window._tripleLive){
+    try {
+      const nb = nativeBridge();
+      if (nb && nb.setActiveBrowserSlot) nb.setActiveBrowserSlot(sk);
+      window._activeSlot = sk;
+      if (typeof MFSM !== 'undefined') MFSM.active = sk;
+    } catch {}
+  }
+  const uv = panelContentUV(hit, sx, sy);
+  if (uv) uv._panel = hit;
+  return uv;
 }
 function panelRayHitLocal(o, sx, sy){
   if (!o || o.element.hidden) return null;
@@ -1188,7 +1231,7 @@ function panelContentRectLocal(o){
   if (!pw || !ph) return null;
   let content = null;
   if (o === web) content = (panelCanvas() && panelCanvas().style.display !== 'none' ? panelCanvas() : null) || q(web, '.wbox');
-  if (!content) content = el.querySelector('.wbox, .wcanvas, .yt, .spHost, .castC');
+  if (!content) content = el.querySelector('canvas.slotLive, .wbox, .wcanvas, .yt, .spHost, .castC');
   let cl = 0, ct = 0, cw = pw, ch = ph;
   if (content && content.offsetWidth > 4 && content.offsetHeight > 4){
     /* Sum offsetLeft/Top until the panel element (DOM layout space, pre-CSS3D) */
@@ -1279,6 +1322,7 @@ function touchMark(uv){
   }
   INPUT_DIAG.line = `uv=${uv.nx.toFixed(3)},${uv.ny.toFixed(3)} px=${Math.round(uv.nx*1280)},${Math.round(uv.ny*720)}`;
 }
+let _clickCount = 0, _clickTimer = 0;
 function sendBrowserPointer(action, nx, ny){
   const nb = nativeBridge();
   if (!nb){
@@ -2237,7 +2281,7 @@ const acts = {
     if (b) b.textContent = SWM.fixed ? 'Fixed: ON' : 'Fixed: OFF';
   },
   restoreDefaultWorkspace: () => {
-    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.7'); } catch {}
+    try { localStorage.removeItem(LKEY); localStorage.setItem('skv-layout-ver', '12.4.8'); } catch {}
     applyDefaultWorkspace();
     toast('Triple-monitor workspace restored');
   },
@@ -2337,7 +2381,8 @@ function isPanelChrome(o, x, y){
   const el = document.elementFromPoint(x, y);
   if (!el) return true;
   if (el.closest && el.closest('.wcanvas, .wf, iframe, .spHost, .castC, .yt')) return false;
-  if (el.closest && el.closest('.grab, .wbar, .bar, .pctl, .wlinks, .clk, .wx')) return true;
+  if (el.closest && el.closest('.grab, .wbar, .bar, .pctl, .wlinks, .clk, .wx, .abarp .grab')) return true;
+  if (o === appBar && el.closest && !el.closest('.dico, .morePop, button')) return true;
   /* top strip of panel ~ grab */
   const r = o.element.getBoundingClientRect();
   if (!r.height) return true;
@@ -2537,6 +2582,17 @@ function focusToggle(o){
 function pinchStart(size){
   pinching = true;
   panelInteract = false;
+  /* 0) Resize handle — highest priority for BR grip */
+  const el0 = document.elementFromPoint(cur.x, cur.y);
+  const rz = el0 && el0.closest && el0.closest('.rz-br, [data-act="panelResize"]');
+  if (rz && (rz._obj || (rz.closest && rz.closest('.panel') && rz.closest('.panel')._obj))){
+    const o = rz._obj || rz.closest('.panel')._obj;
+    o.userData._dragLock = true;
+    resizeState = { o, edge: rz.dataset.edge || 'br', x0: cur.x, y0: cur.y, w0: o.userData.panelW || o.element.offsetWidth, h0: o.userData.panelH || o.element.offsetHeight };
+    gestureMode = 'resize';
+    o.element.classList.add('held');
+    return;
+  }
   /* 1) UI buttons under cursor */
   const t = hoverEl || pick(cur.x, cur.y);
   if (t && t.dataset.act === 'panelResize' && t._obj){
@@ -2596,6 +2652,12 @@ function pinchStart(size){
 }
 function pinchEnd(){
   if (gestureMode === 'resize' || gestureMode === 'rotate'){
+    if (resizeState && resizeState.o){
+      resizeState.o.userData._dragLock = false;
+      try { MFSM.captureAll(); } catch {}
+      try { lockPanelXform(resizeState.o, 'post-resize'); } catch {}
+      saveLayout();
+    }
     gestureMode = null; resizeState = null; rotState = null; pinching = false; return;
   }
   if (panelInteract && panelTexOn){
@@ -2964,11 +3026,13 @@ function orientationReady(){
 function updateWorkspaceRoot(){
   if (!SWM.fixed) return;
   if (!orientationReady()) return;
+  /* Phase 12.4.8: Fixed = head-follow only when user enabled it.
+     World-anchored default never enters here. */
   const root = ensureWorkspaceRoot();
   root.position.copy(camera.position);
   root.quaternion.copy(camera.quaternion);
   applyWorkspaceLocals();
-  syncLiveWebToActiveSlot();
+  /* Do not sync web pose from hidden slots — MFSM owns poses */
 }
 /** Match live web to focused slot pose. Never mutates other panels. */
 function syncLiveWebToActiveSlot(){
@@ -3166,6 +3230,8 @@ function applyDefaultWorkspace(){
     const d = f.clone().add(new THREE.Vector3(0, -0.38, 0)).normalize();
     place(appBar, d, 1080);
     appBar.element.hidden = false;
+    appBar.userData._dragLock = false;
+    lockPanelXform(appBar, 'default-appbar');
     try { renderAppBar(); } catch {}
   }
 
@@ -3190,7 +3256,7 @@ function applyDefaultWorkspace(){
   if (stocks) stocks.element.hidden = true;
   if (mapsPanel) mapsPanel.element.hidden = true;
 
-  try { localStorage.setItem('skv-layout-ver', '12.4.7'); } catch {}
+  try { localStorage.setItem('skv-layout-ver', '12.4.8'); } catch {}
   if (web) web.userData.panelId = 'panel_web';
   if (appBar) appBar.userData.panelId = 'panel_appbar';
   if (kb) kb.userData.panelId = 'panel_keyboard';
@@ -3208,6 +3274,9 @@ function applyDefaultWorkspace(){
   toast('Workspace ready · upright monitors');
   try { MFSM.captureAll(); MFSM.active = null; } catch {}
   window._workspaceBooted = true;
+  SWM.fixed = false; /* world-anchored — prevents windows jumping behind user with head turn */
+  try { if (SWM.root){ SWM.root.position.set(0,0,0); SWM.root.quaternion.identity(); } } catch {}
+  try { MFSM.captureAll(); } catch {}
   try { startTripleLiveBrowsers(); } catch (e) { console.warn('triple live', e); }
   saveLayout();
 }
@@ -3279,7 +3348,7 @@ function saveLayout(){
     L.objs = objects.map(o => ({k: o.userData.kind, p: rel(o.position), s: +o.scale.x.toFixed(2), r: [+o.rotation.x.toFixed(2), +o.rotation.y.toFixed(2)]}));
     const keyOf = o => Object.keys(NAMED).find(k => NAMED[k] === o);
     L.strokes = !keepDraw ? [] : strokes.slice(-80).map(s => s.panel ? {c: s.c, on: keyOf(s.panel), pts: s.pts.map(v => v.toArray().map(n => Math.round(n)))} : {c: s.c, pts: s.pts.map(rel)});
-    L.fixed = !!SWM.fixed;
+    L.fixed = false; /* Phase 12.4.8: persist world-anchored; Fixed is explicit opt-in */
     L.orientSchema = 1; /* 12.4.4 local-offset rotations */
     localStorage.setItem(LKEY, JSON.stringify(L));
     try { if (SWM.fixed) captureWorkspaceLocals(); } catch {}
@@ -3294,7 +3363,7 @@ function restoreLayout(){
   renderDock();
   try { renderAppBar(); } catch {}
   const ver = localStorage.getItem('skv-layout-ver') || '';
-  if (ver !== '12.4.7'){
+  if (ver !== '12.4.8'){
     applyDefaultWorkspace();
     return false;
   }
@@ -3471,15 +3540,24 @@ function loop(now){
   drawFx(dt);
   /* Phase 10.6: sync Three visibility with DOM hidden to cut CSS3D cost */
   /* Phase 12.4.7: pose integrity — restore monitors if an unknown writer moved them */
-  if (window._workspaceBooted && typeof MFSM !== 'undefined' && MFSM.poses){
+  if (window._workspaceBooted && typeof MFSM !== 'undefined' && MFSM.poses && !(typeof SWM !== 'undefined' && SWM.fixed)){
     const map = MFSM.map();
     Object.keys(map).forEach(k => {
       const o = map[k]; const P = MFSM.poses[k];
       if (!o || !P || (o.userData && o.userData._dragLock)) return;
       const d = Math.hypot(o.position.x - P.x, o.position.y - P.y, o.position.z - P.z);
-      if (d > 2){
-        console.warn('[XFORM-DRIFT]', k, 'delta', d.toFixed(1), 'restoring — writer unknown unless logged above');
+      if (d > 5){
+        console.warn('[XFORM-DRIFT]', k, 'delta', d.toFixed(1), 'writer unknown — restoring world pose');
         MFSM.applyPose(k);
+      }
+    });
+    /* Also keep appBar/kb stable in world mode */
+    [appBar, kb].filter(Boolean).forEach(o => {
+      if (!o || !o.userData || o.userData._dragLock || !o.userData._lockedXform) return;
+      const L = o.userData._lockedXform;
+      if (L.pos && o.position.distanceTo(L.pos) > 5){
+        o.position.copy(L.pos);
+        if (L.quat) o.quaternion.copy(L.quat);
       }
     });
   }
