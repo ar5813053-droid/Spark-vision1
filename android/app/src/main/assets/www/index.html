@@ -360,6 +360,20 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .moreLabel{font-size:11px;text-align:center;line-height:1.2;opacity:.9;max-width:72px}
 .panel.notifp .wbox{background:rgba(8,10,16,.5)}
 
+
+.wsTitle{font-size:13px;font-weight:700;color:#9ef;margin:4px 0 8px;opacity:.9}
+.wsRow{display:flex;align-items:center;gap:8px;width:100%;padding:10px 10px;margin:0 0 6px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:12px;color:#e8f7ff;text-align:left}
+.wsRow.on{border-color:rgba(0,220,255,.45);background:rgba(0,180,220,.15)}
+.wsIcon{font-size:16px;width:24px;text-align:center}
+.wsName{flex:1;font-size:13px;font-weight:600}
+.wsActive{color:#5ee0ff;font-size:10px}
+.wsActions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.wsAct{flex:1;min-width:64px;min-height:36px;border-radius:10px;background:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.12);color:#cfe;font-size:12px;font-weight:600}
+.abWsChip{min-width:auto;padding:0 10px;font-size:11px;font-weight:700;color:#9ef;border-radius:999px;
+  background:rgba(0,180,220,.15);border:1px solid rgba(0,220,255,.3)}
+
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -862,12 +876,13 @@ function renderAppBar(){
   const items = [
     { name: 'Library', act: 'appManager' },
     ...primary,
+    { name: (typeof WPM !== 'undefined' && WPM.profiles[WPM.activeId] ? WPM.profiles[WPM.activeId].name : 'Workspace'), act: 'wsOpen', chip: true },
     { name: 'More', act: 'appMore' }
   ];
   items.forEach(it => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'dico';
+    b.className = 'dico' + (it.chip ? ' abWsChip' : '');
     b.title = it.name;
     b.dataset.act = it.act;
     if (it.idx != null) b.dataset.idx = String(it.idx);
@@ -878,6 +893,8 @@ function renderAppBar(){
       img.style.objectFit = 'contain';
       img.draggable = false;
       b.appendChild(img);
+    } else if (it.chip) {
+      b.textContent = it.name.length > 10 ? it.name.slice(0, 9) + '…' : it.name;
     } else {
       b.textContent = it.name === 'More' ? '•••' : ((it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•'));
     }
@@ -906,6 +923,16 @@ if (notifPanel){
   notifPanel.userData.panelId = 'panel_notif';
   notifPanel.element.hidden = true;
 }
+const wsSwitcher = makePanel(`
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Workspaces</b>
+    <div class="slotCtl"><button type="button" class="btn-x" data-act="wsClose" title="Close">×</button></div>
+  </div>
+  <div class="wbox" id="wsSwitcherBody" style="padding:8px;max-height:360px;overflow-y:auto"></div>`, 320, 'wsp', 1100);
+if (wsSwitcher){
+  wsSwitcher.userData.panelId = 'panel_ws';
+  wsSwitcher.element.hidden = true;
+}
+
 
 function buildMorePopup(pop){
   if (!pop) return;
@@ -995,10 +1022,15 @@ function fillMoreGrid(grid, cat){
   ];
   if (cat === 'settings'){
     settings.forEach(([n, a, ic]) => add(n, a, null, ic));
+    add('Workspaces', 'wsOpen', null, '▦');
+    add('Save workspace', 'wsSave', null, '💾');
+    add('Reset workspace', 'wsReset', null, '↺');
     return;
   }
   if (cat === 'window'){
     windowActs.forEach(([n, a, ic]) => add(n, a, null, ic));
+    add('Workspaces', 'wsOpen', null, '▦');
+    add('Save layout', 'wsSave', null, '💾');
     return;
   }
   if (cat === 'entertainment'){
@@ -1281,6 +1313,7 @@ let panelInteract = false; /* true while interacting with page content (not chro
  */
 function browserInputAvailable(){
   try {
+    if (window._wsInputLock || (typeof WPM !== 'undefined' && WPM.inputLock)) return false;
     if (!nativeBridge()) return false;
     if (panelTexOn) return true;
     if (window._tripleLive) return true;
@@ -1432,6 +1465,7 @@ function panelUnderCursor(sx, sy){
   const dir = rayDir(sx, sy);
   for (const o of candidates){
     if (!o || !o.element || o.element.hidden || !o.visible) continue;
+    if (o.userData && o.userData._wsHidden) continue;
     const n = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion).normalize();
     const den = n.dot(dir);
     if (Math.abs(den) < 1e-5) continue;
@@ -2428,6 +2462,31 @@ const acts = {
   beep: () => { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
       o.frequency.value = 660; g.gain.value = .25; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .4);
       toast('Heard a beep? Then the phone is fine. If not: volume up, silent/vibrate mode off'); } catch { toast('Tap Sound test with your finger'); } },
+
+  wsOpen: () => {
+    if (!wsSwitcher) return;
+    wsSwitcher.element.hidden = false;
+    wsSwitcher.visible = true;
+    try {
+      const f = flatFwd().applyAxisAngle(UP, -0.55).add(new THREE.Vector3(0, -0.1, 0)).normalize();
+      if (!wsSwitcher.userData._placed){
+        place(wsSwitcher, f, 1000);
+        wsSwitcher.userData._placed = true;
+      }
+      uprightFaceToward(wsSwitcher, camera.position);
+      renderWorkspaceSwitcher();
+    } catch {}
+  },
+  wsClose: () => { if (wsSwitcher){ wsSwitcher.element.hidden = true; wsSwitcher.visible = false; } },
+  wsSwitch: e => { const id = e && e.dataset && e.dataset.ws; if (id) wpmSwitch(id); },
+  wsSave: () => { wpmSaveActive(); toast('Workspace saved'); },
+  wsDup: () => { wpmDuplicate(WPM.activeId); },
+  wsNew: () => {
+    const name = 'Workspace ' + (Object.keys(WPM.profiles).length + 1);
+    const id = wpmCreate(name, 'duplicate');
+    if (id) wpmSwitch(id);
+  },
+  wsReset: () => { wpmResetActive(); },
   resetLayout: () => { try { localStorage.removeItem(LKEY); } catch {} layout(); toast('Layout reset'); },
   stHere: () => { if (!q(stocks, '.stf').src) stockOverview(); front(stocks); },
   stSym: e => stockChart(e.dataset.s, e.dataset.n), stOverview: () => stockOverview(), stClose: () => { stocks.element.hidden = true; },
@@ -2656,6 +2715,7 @@ function panelAt(x, y){
   let best = null;
   for (const o of panels){
     const el = o.element; if (el.hidden) continue;
+    if (o.userData && o.userData._wsHidden) continue;
     const w = el.offsetWidth / 2 + 30, h = el.offsetHeight / 2 + 30; if (!w || !h) continue;
     const qd = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => scrOf(o.localToWorld(new THREE.Vector3(a, b, 0))));
     if (qd.some(p => p[2] > 1 || !isFinite(p[0]))) continue;
@@ -3217,6 +3277,291 @@ try {
   else localStorage.removeItem('skv-fixed-pending');
 } catch { SWM.fixed = false; }
 
+
+/* ===== Phase 12.4.17 Multi-Workspace Profiles =====
+   Same physical panels; each profile stores transforms + visibility.
+   Switch = save A → hide via _wsHidden → apply B → show. No extra WebViews. */
+const WPM = {
+  ver: 1,
+  storageKey: 'skv-workspaces-v1',
+  activeId: 'coding',
+  switching: false,
+  inputLock: false,
+  profiles: Object.create(null)
+};
+const WPM_DEFAULTS = [
+  { id: 'coding', name: 'Coding', icon: '</>' },
+  { id: 'research', name: 'Research', icon: '🔬' },
+  { id: 'entertainment', name: 'Entertainment', icon: '▶' },
+  { id: 'productivity', name: 'Productivity', icon: '☑' }
+];
+function wpmManagedPanels(){
+  return [monClaude, monChatGPT, monGrok, monGitHub, appBar, kb, sparkBar, web, mapsPanel, stocks, tutorial, sparkMan, notifPanel]
+    .filter(Boolean);
+}
+function wpmCaptureSnapshot(){
+  const panels = {};
+  wpmManagedPanels().forEach(o => {
+    const id = panelIdOf(o) || (o.userData && o.userData.panelId);
+    if (!id) return;
+    panels[id] = {
+      x: o.position.x, y: o.position.y, z: o.position.z,
+      qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
+      dist: o.userData.dist || 1200,
+      w: o.userData.panelW || null,
+      h: o.userData.panelH || null,
+      hidden: !!(o.element && o.element.hidden),
+      userHidden: !!(o.userData && o.userData._userHidden),
+      rot: Object.assign({ x:0, y:0, z:0 }, o.userData.rot || {}),
+      surface: o.userData.surface ? Object.assign({}, o.userData.surface) : { type: 'flat', curvature: 0 }
+    };
+  });
+  let locals = null;
+  try { locals = JSON.parse(JSON.stringify(SWM.locals || {})); } catch { locals = {}; }
+  let poses = null;
+  try { poses = JSON.parse(JSON.stringify(MFSM.poses || {})); } catch { poses = {}; }
+  return {
+    panels,
+    locals,
+    poses,
+    fixed: !!SWM.fixed,
+    activeSlot: MFSM.active || window._activeSlot || null,
+    world: typeof world !== 'undefined' ? world : 'room'
+  };
+}
+function wpmValidateSnapshot(snap){
+  if (!snap || typeof snap !== 'object') return null;
+  if (!snap.panels || typeof snap.panels !== 'object') return null;
+  return snap;
+}
+function wpmApplySnapshot(snap){
+  snap = wpmValidateSnapshot(snap);
+  if (!snap) return false;
+  const byId = {};
+  wpmManagedPanels().forEach(o => {
+    const id = panelIdOf(o) || (o.userData && o.userData.panelId);
+    if (id) byId[id] = o;
+  });
+  Object.keys(snap.panels).forEach(id => {
+    const o = byId[id]; const P = snap.panels[id];
+    if (!o || !P) return;
+    if (P.x != null) o.position.set(P.x, P.y, P.z);
+    if (P.qw != null) o.quaternion.set(P.qx, P.qy, P.qz, P.qw);
+    if (P.dist) o.userData.dist = P.dist;
+    if (P.w) setPanelSize(o, P.w, P.h || null);
+    o.userData.rot = Object.assign({ x:0, y:0, z:0 }, P.rot || {});
+    if (P.surface) o.userData.surface = P.surface;
+    o.userData._userHidden = !!P.userHidden;
+    o.userData._wsHidden = false;
+    const hide = !!P.hidden || !!P.userHidden;
+    if (hide){
+      if (o.element) o.element.hidden = true;
+      o.visible = false;
+    } else {
+      if (o.element){ o.element.hidden = false; o.element.style.opacity = '1'; }
+      o.visible = true;
+    }
+    try { syncCurveMeshXform(o); } catch {}
+  });
+  /* Panels not in snapshot: keep but mark visible if monitor */
+  try {
+    if (snap.locals) SWM.locals = snap.locals;
+    if (snap.poses) MFSM.poses = snap.poses;
+  } catch {}
+  try { if (typeof MFSM !== 'undefined') MFSM.enforceVisibilityOnly(); } catch {}
+  return true;
+}
+function wpmPersist(){
+  try {
+    const data = {
+      ver: WPM.ver,
+      activeId: WPM.activeId,
+      profiles: WPM.profiles
+    };
+    localStorage.setItem(WPM.storageKey, JSON.stringify(data));
+  } catch (e) { console.warn('WPM persist', e); }
+}
+function wpmLoadStore(){
+  try {
+    const raw = localStorage.getItem(WPM.storageKey);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch { return null; }
+}
+function wpmEnsureDefaults(){
+  WPM_DEFAULTS.forEach(d => {
+    if (!WPM.profiles[d.id]){
+      WPM.profiles[d.id] = {
+        id: d.id, name: d.name, icon: d.icon,
+        snapshot: null,
+        created: Date.now()
+      };
+    }
+  });
+}
+function wpmMigrateFromLayout(){
+  /* Import current LKEY / live poses into Coding if empty */
+  const coding = WPM.profiles.coding;
+  if (coding && coding.snapshot && wpmValidateSnapshot(coding.snapshot)) return;
+  try {
+    const snap = wpmCaptureSnapshot();
+    if (coding) coding.snapshot = snap;
+    /* Seed other profiles as copies of coding positions but can diverge later */
+    WPM_DEFAULTS.forEach(d => {
+      if (d.id === 'coding') return;
+      const p = WPM.profiles[d.id];
+      if (p && !p.snapshot){
+        p.snapshot = JSON.parse(JSON.stringify(snap));
+      }
+    });
+    wpmPersist();
+  } catch (e) { console.warn('WPM migrate', e); }
+}
+function wpmInit(){
+  const store = wpmLoadStore();
+  if (store && store.profiles){
+    WPM.profiles = store.profiles;
+    WPM.activeId = store.activeId || 'coding';
+  }
+  wpmEnsureDefaults();
+  wpmMigrateFromLayout();
+  try { localStorage.setItem('skv-layout-ver', '12.4.17'); } catch {}
+}
+function wpmSaveActive(){
+  const id = WPM.activeId;
+  if (!WPM.profiles[id]) return;
+  try {
+    if (typeof MFSM !== 'undefined' && MFSM.captureAll) MFSM.captureAll();
+  } catch {}
+  try { captureWorkspaceLocals(); } catch {}
+  WPM.profiles[id].snapshot = wpmCaptureSnapshot();
+  WPM.profiles[id].updated = Date.now();
+  wpmPersist();
+  try { saveLayout(); } catch {}
+}
+function wpmSwitch(id){
+  if (!id || !WPM.profiles[id]){ toast('Unknown workspace'); return; }
+  if (id === WPM.activeId && !WPM.switching){ toast(WPM.profiles[id].name); return; }
+  if (WPM.switching) return;
+  WPM.switching = true;
+  WPM.inputLock = true;
+  window._wsInputLock = true;
+  try {
+    /* 1) Save current */
+    wpmSaveActive();
+    /* 2) Hide all managed (workspace authority) */
+    wpmManagedPanels().forEach(o => {
+      o.userData._wsHidden = true;
+      /* Do not destroy engines — only hide */
+      if (o.element) o.element.hidden = true;
+      o.visible = false;
+      if (o.userData && o.userData.curveMesh) o.userData.curveMesh.visible = false;
+    });
+    /* 3) Load target */
+    WPM.activeId = id;
+    const snap = WPM.profiles[id].snapshot;
+    if (!wpmApplySnapshot(snap)){
+      /* empty profile → default layout positions without killing engines */
+      try { applyDefaultWorkspace(); } catch {}
+      WPM.profiles[id].snapshot = wpmCaptureSnapshot();
+    }
+    /* Clear ws hide for restored visibles */
+    wpmManagedPanels().forEach(o => {
+      if (o.element && !o.element.hidden){
+        o.userData._wsHidden = false;
+        o.visible = true;
+      }
+    });
+    wpmPersist();
+    try { renderAppBar(); } catch {}
+    try { renderWorkspaceSwitcher(); } catch {}
+    toast('Workspace: ' + (WPM.profiles[id].name || id));
+  } catch (e) {
+    console.warn('WPM switch', e);
+    toast('Workspace switch failed');
+  } finally {
+    WPM.switching = false;
+    WPM.inputLock = false;
+    window._wsInputLock = false;
+  }
+}
+function wpmCreate(name, mode){
+  /* mode: blank | duplicate */
+  const id = 'ws_' + Date.now().toString(36);
+  const snap = (mode === 'duplicate')
+    ? wpmCaptureSnapshot()
+    : { panels: {}, locals: {}, poses: {}, fixed: false, activeSlot: null, world: 'room' };
+  WPM.profiles[id] = {
+    id, name: name || 'Workspace', icon: '⬜',
+    snapshot: snap, created: Date.now()
+  };
+  wpmPersist();
+  toast('Created ' + (name || id));
+  try { renderWorkspaceSwitcher(); } catch {}
+  return id;
+}
+function wpmRename(id, name){
+  if (!WPM.profiles[id] || !name) return;
+  WPM.profiles[id].name = String(name).slice(0, 32);
+  wpmPersist();
+  try { renderWorkspaceSwitcher(); renderAppBar(); } catch {}
+}
+function wpmDuplicate(id){
+  const src = WPM.profiles[id]; if (!src) return;
+  const nid = 'ws_' + Date.now().toString(36);
+  WPM.profiles[nid] = {
+    id: nid,
+    name: (src.name || id) + ' Copy',
+    icon: src.icon || '⬜',
+    snapshot: src.snapshot ? JSON.parse(JSON.stringify(src.snapshot)) : wpmCaptureSnapshot(),
+    created: Date.now()
+  };
+  wpmPersist();
+  toast('Duplicated');
+  try { renderWorkspaceSwitcher(); } catch {}
+}
+function wpmDelete(id){
+  if (WPM_DEFAULTS.some(d => d.id === id)){ toast('Cannot delete built-in profile'); return; }
+  if (id === WPM.activeId){ toast('Switch away before delete'); return; }
+  delete WPM.profiles[id];
+  wpmPersist();
+  try { renderWorkspaceSwitcher(); } catch {}
+  toast('Deleted');
+}
+function wpmResetActive(){
+  try { applyDefaultWorkspace(); } catch {}
+  wpmSaveActive();
+  toast('Workspace reset to default layout');
+}
+function renderWorkspaceSwitcher(){
+  const host = document.getElementById('wsSwitcherBody');
+  if (!host) return;
+  host.innerHTML = '';
+  const title = document.createElement('div');
+  title.className = 'wsTitle';
+  title.textContent = 'Workspaces';
+  host.appendChild(title);
+  Object.keys(WPM.profiles).forEach(id => {
+    const p = WPM.profiles[id];
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'wsRow' + (id === WPM.activeId ? ' on' : '');
+    row.dataset.act = 'wsSwitch';
+    row.dataset.ws = id;
+    row.innerHTML = '<span class="wsIcon">' + (p.icon || '⬜') + '</span><span class="wsName">' +
+      (p.name || id) + '</span>' + (id === WPM.activeId ? '<span class="wsActive">●</span>' : '');
+    host.appendChild(row);
+  });
+  const actions = document.createElement('div');
+  actions.className = 'wsActions';
+  actions.innerHTML =
+    '<button type="button" data-act="wsSave" class="wsAct">Save</button>' +
+    '<button type="button" data-act="wsDup" class="wsAct">Duplicate</button>' +
+    '<button type="button" data-act="wsNew" class="wsAct">New</button>' +
+    '<button type="button" data-act="wsReset" class="wsAct">Reset</button>';
+  host.appendChild(actions);
+}
+
 function panelIdOf(o){
   if (!o) return null;
   if (o.userData && o.userData.panelId) return o.userData.panelId;
@@ -3267,6 +3612,12 @@ const MFSM = {
     const map = this.map();
     Object.keys(map).forEach(k => {
       const o = map[k]; if (!o) return;
+      /* Workspace hide authority (Phase 12.4.17) */
+      if (o.userData && o.userData._wsHidden){
+        if (o.element) o.element.hidden = true;
+        o.visible = false;
+        return;
+      }
       if (k === this.active){
         o.userData._focusHidden = false;
         if (window._tripleLive){
@@ -3792,6 +4143,7 @@ function applyDefaultWorkspace(){
   try { if (SWM.root){ SWM.root.position.set(0,0,0); SWM.root.quaternion.identity(); } } catch {}
   try { MFSM.captureAll(); } catch {}
   try { startTripleLiveBrowsers(); } catch (e) { console.warn('triple live', e); }
+  try { wpmInit(); renderWorkspaceSwitcher(); } catch (e) { console.warn('WPM', e); }
   saveLayout();
 }
 
@@ -3866,6 +4218,13 @@ function saveLayout(){
     L.orientSchema = 1; /* 12.4.4 local-offset rotations */
     localStorage.setItem(LKEY, JSON.stringify(L));
     try { if (SWM.fixed) captureWorkspaceLocals(); } catch {}
+    try {
+      if (typeof WPM !== 'undefined' && WPM.profiles[WPM.activeId] && !WPM.switching){
+        WPM.profiles[WPM.activeId].snapshot = wpmCaptureSnapshot();
+        WPM.profiles[WPM.activeId].updated = Date.now();
+        wpmPersist();
+      }
+    } catch {}
     try {
       panels.forEach(o => { if (o && o.userData) o.userData._dragLock = false; });
     } catch {}
