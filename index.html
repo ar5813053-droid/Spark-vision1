@@ -1273,6 +1273,38 @@ const nativeBridge = () => {
 const hasNativeBrowser = () => !!nativeBridge();
 let panelTexOn = false, panelImg = new Image(), panelPtrDown = false, lastPtr = null;
 let panelInteract = false; /* true while interacting with page content (not chrome) */
+/**
+ * Phase 12.4.16: unified browser-input availability.
+ * panelTexOn = single-panel texture mode (global web).
+ * _tripleLive = independent slot WebViews (Claude/ChatGPT/Grok).
+ * Either is enough for native pointer/scroll; does not unhide global web.
+ */
+function browserInputAvailable(){
+  try {
+    if (!nativeBridge()) return false;
+    if (panelTexOn) return true;
+    if (window._tripleLive) return true;
+    return false;
+  } catch { return false; }
+}
+function inputTrace(stage, extra){
+  try {
+    const important = (stage === 'down' || stage === 'reject' || stage === 'up');
+    if (!important && !window._inputTraceOn && !(typeof INPUT_DIAG !== 'undefined' && INPUT_DIAG.on)) return;
+    const now = performance.now();
+    if (!inputTrace._t) inputTrace._t = 0;
+    if (!important && now - inputTrace._t < 120) return;
+    if (important && now - inputTrace._t < 40) return;
+    inputTrace._t = now;
+    console.log('[INPUT-TRACE]', stage,
+      'tex=' + !!panelTexOn,
+      'triple=' + !!window._tripleLive,
+      'slot=' + (window._activeSlot || (typeof MFSM !== 'undefined' ? MFSM.active : null)),
+      'interact=' + !!panelInteract,
+      extra || '');
+  } catch {}
+}
+
 const panelGesture = { dragAcc: 0, scrolling: false, downUv: null };
 /* Phase 11 gesture priority: interact > resize > rotate > drag-window */
 let gestureMode = null; /* null | 'resize' | 'rotate' | 'drag' | 'interact' */
@@ -1427,7 +1459,7 @@ function panelNormFromXY(sx, sy){
   /* Only browser monitors get UV → WebView; chrome/appBar/kb return null here */
   const sk = slotKeyForPanel(hit);
   if (!sk && hit !== web) return null;
-  if (sk && window._tripleLive){
+  if (sk){
     try {
       const nb = nativeBridge();
       if (nb && nb.setActiveBrowserSlot) nb.setActiveBrowserSlot(sk);
@@ -1557,23 +1589,27 @@ function sendBrowserPointer(action, nx, ny){
     if (action === 'down') toast('Open browser in the SK Vision app for live clicks');
     return;
   }
-  if (!panelTexOn){
-    INPUT_DIAG.drop = 'panelTexOff';
-    INPUT_DIAG.line = 'drop=panelTexOff';
-    if (action === 'down') toast('Browser panel not live — open a site from Menu');
+  if (!browserInputAvailable()){
+    INPUT_DIAG.drop = 'browserInputOff';
+    INPUT_DIAG.line = 'drop=browserInputOff tex=' + !!panelTexOn + ' triple=' + !!window._tripleLive;
+    inputTrace('reject', 'pointer ' + action + ' ' + INPUT_DIAG.line);
+    if (action === 'down') toast('Browser not live — wait for slots or open a site');
     return;
   }
   INPUT_DIAG.bridge++;
   INPUT_DIAG.lastNx = nx; INPUT_DIAG.lastNy = ny;
   INPUT_DIAG.line = `bridge ${action} uv=${(+nx).toFixed(3)},${(+ny).toFixed(3)} px=${Math.round(nx*1280)},${Math.round(ny*720)}`;
-  try { nb.pointer(action, +nx, +ny); }
-  catch (e) {
+  try {
+    nb.pointer(action, +nx, +ny);
+    if (action === 'down' || action === 'up') inputTrace(action, INPUT_DIAG.line);
+  } catch (e) {
     INPUT_DIAG.drop = 'pointer-throw';
+    inputTrace('reject', 'pointer-throw ' + action);
     if (action === 'down') toast('Pointer failed');
   }
 }
 function sendBrowserScroll(dx, dy){
-  const nb = nativeBridge(); if (!nb || !panelTexOn) return;
+  const nb = nativeBridge(); if (!nb || !browserInputAvailable()) return;
   try { nb.scroll(dx, dy); } catch {}
 }
 function bindPanelInput(){
@@ -2364,7 +2400,7 @@ const acts = {
   bksp: () => { kbHandle('⌫'); },
   kClear: () => { kText = ''; kShow(); }, kClose: () => { kb.element.hidden = true; },
   kGo: () => {
-    if (browserFocus && panelTexOn && nativeBridge()){
+    if (browserFocus && browserInputAvailable()){
       try { nativeBridge().typeText('\n'); toast('Enter sent to page'); return; } catch {}
     }
     if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim());
@@ -2931,7 +2967,7 @@ function pinchStart(size){
     return;
   }
   /* 2) Browser page content — UV mapping first (CSS3D-safe), then do NOT window-drag */
-  if (panelTexOn && nativeBridge()){
+  if (browserInputAvailable()){
     INPUT_DIAG.pinch++;
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv){
@@ -2942,6 +2978,7 @@ function pinchStart(size){
       panelGesture.dragAcc = 0;
       panelGesture.scrolling = false;
       panelGesture.downUv = { nx: uv.nx, ny: uv.ny };
+      inputTrace('down', INPUT_DIAG.line + ' panel=' + (uv._panel && uv._panel.userData && uv._panel.userData.panelId));
       sendBrowserPointer('down', uv.nx, uv.ny);
       lastPtr = { nx: uv.nx, ny: uv.ny };
       touchMark(uv);
@@ -2949,6 +2986,7 @@ function pinchStart(size){
     } else {
       INPUT_DIAG.drop = 'uv-null';
       INPUT_DIAG.line = 'drop=uv-null (not over content)';
+      inputTrace('reject', INPUT_DIAG.line);
     }
   }
   if (mode !== 'ui') return;
@@ -2978,7 +3016,7 @@ function pinchEnd(){
     }
     gestureMode = null; resizeState = null; rotState = null; pinching = false; return;
   }
-  if (panelInteract && (panelTexOn || window._tripleLive)){
+  if (panelInteract && browserInputAvailable()){
     const scrolling = panelGesture.scrolling || panelGesture.dragAcc > 12;
     let uv = panelNormFromXY(cur.x, cur.y) || lastPtr;
     if (!scrolling && panelGesture.downUv) uv = panelGesture.downUv;
@@ -3091,7 +3129,7 @@ function handle(dt){
     st.o.position.copy(pos);
     syncCurveMeshXform(st.o);
   }
-  if (pinching && panelInteract && (panelTexOn || window._tripleLive)){
+  if (pinching && panelInteract && browserInputAvailable()){
     const uv = panelNormFromXY(cur.x, cur.y);
     if (uv && lastPtr){
       /* Phase 10.6: low-pass UV deltas to cut hand jitter without large lag */
