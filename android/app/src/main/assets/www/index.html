@@ -62,12 +62,13 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 .hrs i{display:block;font-style:normal;font-size:22px}
 #hud{position:fixed;inset:0;z-index:6;pointer-events:none;padding:max(12px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
 #chip{display:inline-flex;gap:10px;align-items:center;background:rgba(0,0,0,.5);border-radius:999px;padding:7px 14px;font-size:13px;color:#dfe6f5}
+#chip.chipHidden{display:none!important}
 #chip i{width:9px;height:9px;border-radius:50%;background:#ff5d6c;display:inline-block}
 #chip i.ok{background:#3dff9a}
-#menuBtn{pointer-events:auto;position:absolute;right:14px;bottom:max(18px,env(safe-area-inset-bottom));background:rgba(0,0,0,.45);border:1px solid var(--border);min-height:52px;padding:0 20px}
+#menuBtn,#shotBtn,#sndBtn{display:none!important;pointer-events:none!important}
 #menu{pointer-events:auto;position:absolute;left:12px;right:12px;bottom:max(92px,calc(env(safe-area-inset-bottom) + 82px));background:rgba(0,0,0,.55);border:1px solid var(--border);border-radius:16px;padding:14px;display:grid;gap:8px;max-width:520px;margin:auto;max-height:calc(100% - 150px);overflow:auto}
 #menu[hidden],.tbar[hidden],#ring[hidden],#shot[hidden]{display:none}
-.hudb{pointer-events:auto;position:absolute;bottom:max(18px,env(safe-area-inset-bottom));background:rgba(0,0,0,.45);border:1px solid var(--border);min-height:52px;width:56px;padding:0;font-size:22px}
+.hudb{display:none!important;pointer-events:none!important;pointer-events:auto;position:absolute;bottom:max(18px,env(safe-area-inset-bottom));background:rgba(0,0,0,.45);border:1px solid var(--border);min-height:52px;width:56px;padding:0;font-size:22px}
 #shot{pointer-events:auto;position:absolute;inset:0;background:rgba(0,0,0,.88);display:grid;place-content:center;gap:12px;padding:24px;text-align:center;z-index:3}
 #shot img{max-width:84vw;max-height:66vh;border-radius:18px;border:1px solid rgba(255,255,255,.3);-webkit-touch-callout:default}
 #shot p{margin:0;color:#cdd5ea}
@@ -176,8 +177,42 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #dock .dico{width:48px;height:48px;min-height:48px;border-radius:14px;padding:0;font-size:20px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#fff;flex-shrink:0}
 #dock .dico img{width:28px;height:28px;object-fit:contain}
 #dock .dadd{background:rgba(94,224,255,.15);border-color:#5ee0ff;color:#5ee0ff;font-size:26px}
-.btn-x{width:44px;height:44px;min-height:44px;min-width:44px;padding:0;border-radius:50%;background:rgba(200,40,50,.85)!important;border:1.5px solid rgba(255,120,130,.7)!important;color:#fff!important;font-size:22px;line-height:1;font-weight:700}
-.btn-x:hover,.btn-x.hover{background:rgba(255,50,60,.95)!important}
+.btn-x{
+  width:36px;height:36px;min-height:36px;min-width:36px;padding:0;border-radius:50%;
+  background:rgba(180,30,40,.72)!important;
+  border:1.5px solid rgba(255,140,150,.55)!important;
+  color:#fff!important;font-size:18px;line-height:1;font-weight:700;
+  box-shadow:0 2px 10px rgba(0,0,0,.35);
+}
+.btn-x:hover,.btn-x.hover{background:rgba(255,50,60,.9)!important}
+/* Phase 12.4.13: compact floating slot controls */
+.slotCtl{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  margin-left:auto;padding:0;
+}
+.slotCtl button{
+  width:34px;height:34px;min-height:34px;min-width:34px;padding:0;
+  border-radius:50%;
+  background:rgba(12,16,24,.55);
+  border:1px solid rgba(255,255,255,.22);
+  color:#eaf6ff;font-size:14px;line-height:1;
+  box-shadow:0 2px 8px rgba(0,0,0,.3);
+}
+.slotCtl button:hover,.slotCtl button.hover{
+  background:rgba(0,200,255,.22);
+  border-color:rgba(0,220,255,.55);
+}
+.slotCtl .btn-focus{font-size:13px}
+.slotCtl .btn-open{font-size:13px}
+.wbar{
+  background:transparent!important;
+  border:none!important;
+  box-shadow:none!important;
+  min-height:42px;
+  padding:4px 6px!important;
+}
+.wbar b{font-size:13px;opacity:.85;font-weight:600}
+
 .panel.manp #sparkManualBody,.panel.tutp .tutBody{max-height:340px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 
 .panel.abarp{padding:8px 10px}
@@ -241,6 +276,39 @@ button.sel{border-color:var(--acc);color:var(--acc)}
   padding:5px;font-size:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
 }
 .abar .dico img{width:26px;height:26px}
+
+/* Phase 12.4.13 More popup: Apps + Settings categories */
+.morePopLegacy{
+  position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);
+  width:min(340px,92vw);max-height:300px;
+  background:rgba(10,14,20,.88);border:1px solid rgba(0,220,255,.35);
+  border-radius:16px;padding:0;display:none;z-index:20;
+  box-shadow:0 12px 36px rgba(0,0,0,.5);
+  overflow:hidden;flex-direction:column;
+}
+.morePopLegacy.open{display:flex}
+.moreTabs{display:flex;gap:0;border-bottom:1px solid rgba(255,255,255,.1);flex-shrink:0}
+.moreTabs button{
+  flex:1;min-height:40px;border:none;border-radius:0;background:transparent;
+  color:#9ab;font-size:13px;font-weight:600;padding:8px;
+}
+.moreTabs button.on{color:#5ee0ff;border-bottom:2px solid #5ee0ff;background:rgba(0,200,255,.08)}
+.moreTrack{display:flex;width:200%;transition:transform .22s ease;will-change:transform}
+.morePage{width:50%;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;
+  max-height:240px;overflow-y:auto;box-sizing:border-box;align-content:start}
+.morePage.moreSettings{grid-template-columns:1fr 1fr}
+.morePop button.moreItem{
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+  border-radius:12px;padding:8px 4px;color:#e8f7ff;font-size:11px;min-height:56px
+}
+.morePop button.moreItem img{width:26px;height:26px;object-fit:contain}
+.morePop button.moreItem.row{
+  flex-direction:row;justify-content:flex-start;gap:8px;padding:10px 12px;
+  font-size:13px;min-height:44px
+}
+.morePop button.moreItem.row span.ic{font-size:18px;width:28px;text-align:center}
+/* legacy morePop rules superseded */
 .morePop{
   position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);
   width:min(320px,90vw);max-height:260px;overflow-y:auto;
@@ -314,9 +382,9 @@ button.sel{border-color:var(--acc);color:var(--acc)}
     <div class="row"><button data-act="ytHere">YouTube player</button><button data-act="ytBrowse">Browse YouTube</button></div>
     <div class="row"><button data-act="close">Close menu</button></div>
   </div>
-  <button id="menuBtn" data-act="menu">Menu</button>
-  <button id="shotBtn" class="hudb" data-act="snap" style="left:14px">📸</button>
-  <button id="sndBtn" class="hudb" data-act="sound" style="left:88px">🔊</button>
+  <button id="menuBtn" data-act="menu" hidden aria-hidden="true">Menu</button>
+  <button id="shotBtn" class="hudb" data-act="snap" style="left:14px" hidden aria-hidden="true">📸</button>
+  <button id="sndBtn" class="hudb" data-act="sound" style="left:88px" hidden aria-hidden="true">🔊</button>
   <div id="shot" hidden><img id="shotImg" alt="SK Vision snapshot"><p>Long-press the picture to save it to Photos</p>
     <div class="row" style="justify-content:center"><button id="shareB">Share</button><button data-act="shotClose">Close</button></div></div>
 </div>
@@ -726,9 +794,12 @@ function makeBrowserSlot(title, homeUrl, w, cls, panelId){
     ? `<img class="slotLogo" src="${logo}" alt="" width="56" height="56"/>`
     : `<div class="slotLogoFallback">${title[0] || '?'}</div>`;
   const o = makePanel(`
-    <div class="wbar"><b style="margin-right:auto;padding-left:6px">${title}</b>
-      <button data-act="slotFocus" data-slot="${cls}">Focus</button>
-      <button class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button></div>
+    <div class="wbar"><b style="margin-right:auto;padding-left:4px">${title}</b>
+      <div class="slotCtl">
+        <button type="button" class="btn-focus" data-act="slotFocus" data-slot="${cls}" title="Focus">◎</button>
+        <button type="button" class="btn-open" data-act="slotOpen" data-slot="${cls}" title="Open">↗</button>
+        <button type="button" class="btn-x" data-act="slotClose" data-slot="${cls}" title="Close" aria-label="Close">×</button>
+      </div></div>
     <div class="wbox slotPreview" data-slot="${cls}" style="position:relative">
       <canvas class="slotLive" data-slot="${cls}" width="1280" height="720" style="position:absolute;inset:0;width:100%;height:100%;display:none;background:#0a0a0a;z-index:2"></canvas>
       <div class="slotPlaceholder" data-slot="${cls}">
@@ -759,13 +830,11 @@ function renderAppBar(){
   const host = document.getElementById('abarInner') || q(appBar, '.abar');
   if (!host) return;
   host.innerHTML = '';
-  /* Primary strip: first few launcher apps + More + Settings */
   const primary = LAUNCHER.items.slice(0, 5).map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon }));
   const items = [
     { name: 'Library', act: 'appManager' },
     ...primary,
-    { name: 'More', act: 'appMore' },
-    { name: 'Settings', act: 'menu' }
+    { name: 'More', act: 'appMore' }
   ];
   items.forEach(it => {
     const b = document.createElement('button');
@@ -786,7 +855,6 @@ function renderAppBar(){
     }
     host.appendChild(b);
   });
-  /* More popup anchored above App Bar */
   let pop = host.parentElement && host.parentElement.querySelector('.morePop');
   if (!pop){
     pop = document.createElement('div');
@@ -794,40 +862,114 @@ function renderAppBar(){
     pop.id = 'appMorePop';
     (host.parentElement || host).appendChild(pop);
   }
-  pop.innerHTML = '';
-  const all = [
-    { name: 'Library', act: 'appManager' },
-    ...LAUNCHER.items.map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon })),
-    { name: 'Settings', act: 'menu' }
-  ];
-  all.forEach(it => {
+  buildMorePopup(pop);
+}
+
+function buildMorePopup(pop){
+  if (!pop) return;
+  const fpsOn = localStorage.getItem('skv-fps-chip') !== '0';
+  const chipOn = localStorage.getItem('skv-status-chip') !== '0';
+  pop.innerHTML = `
+    <div class="moreTabs">
+      <button type="button" class="moreTab on" data-moretab="apps">Apps</button>
+      <button type="button" class="moreTab" data-moretab="settings">Settings</button>
+    </div>
+    <div class="moreTrack" id="moreTrack">
+      <div class="morePage moreApps" id="moreApps"></div>
+      <div class="morePage moreSettings" id="moreSettings"></div>
+    </div>`;
+  const apps = pop.querySelector('#moreApps');
+  const settings = pop.querySelector('#moreSettings');
+  const addApp = (name, act, idx, icon) => {
     const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.act = it.act;
-    if (it.idx != null) b.dataset.idx = String(it.idx);
-    const src = logoFor(it.name);
+    b.type = 'button'; b.className = 'moreItem';
+    b.dataset.act = act;
+    if (idx != null) b.dataset.idx = String(idx);
+    const src = logoFor(name);
     if (src){
       const img = document.createElement('img');
-      img.src = src; img.alt = ''; img.width = 28; img.height = 28;
+      img.src = src; img.alt = ''; img.width = 26; img.height = 26;
       b.appendChild(img);
     } else {
       const ic = document.createElement('span');
-      ic.textContent = (it.icon && it.icon.length <= 2) ? it.icon : (it.name[0] || '•');
-      ic.style.fontSize = '18px';
+      ic.textContent = (icon && icon.length <= 2) ? icon : (name[0] || '•');
+      ic.style.fontSize = '16px';
       b.appendChild(ic);
     }
-    const lab = document.createElement('span');
-    lab.textContent = it.name;
-    b.appendChild(lab);
-    b.addEventListener('click', () => { pop.classList.remove('open'); });
-    pop.appendChild(b);
+    const lb = document.createElement('span');
+    lb.textContent = name.length > 10 ? name.slice(0, 9) + '…' : name;
+    b.appendChild(lb);
+    apps.appendChild(b);
+  };
+  addApp('Library', 'appManager');
+  LAUNCHER.items.forEach((it, idx) => addApp(it.name, 'launchApp', idx, it.icon));
+
+  const addSet = (label, act, ic, extra) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'moreItem row';
+    b.dataset.act = act;
+    if (extra) Object.keys(extra).forEach(k => b.dataset[k] = extra[k]);
+    const s = document.createElement('span'); s.className = 'ic'; s.textContent = ic;
+    const t = document.createElement('span'); t.textContent = label;
+    b.appendChild(s); b.appendChild(t);
+    settings.appendChild(b);
+    return b;
+  };
+  addSet('Menu', 'menu', '☰');
+  addSet('Camera', 'snap', '📸');
+  addSet('Speaker', 'sound', '🔊');
+  addSet(fpsOn ? 'FPS: On' : 'FPS: Off', 'toggleFps', '⏱');
+  addSet(chipOn ? 'Status: On' : 'Status: Off', 'toggleStatusChip', 'ℹ');
+  addSet('Fixed mode', 'toggleFixed', '🔒');
+  addSet('Recenter', 'recenter', '⌖');
+  addSet('Input diag', 'inputDiag', '⚗');
+
+  pop.querySelectorAll('.moreTab').forEach(tab => {
+    tab.onclick = (ev) => {
+      ev.stopPropagation();
+      const which = tab.dataset.moretab;
+      pop.querySelectorAll('.moreTab').forEach(t => t.classList.toggle('on', t === tab));
+      const track = pop.querySelector('#moreTrack');
+      if (track) track.style.transform = which === 'settings' ? 'translateX(-50%)' : 'translateX(0)';
+      MORE_UI.page = which;
+    };
   });
+  /* lightweight swipe between Apps / Settings */
+  const track = pop.querySelector('#moreTrack');
+  if (track && !track._swipeBound){
+    track._swipeBound = true;
+    let sx = 0, sy = 0, active = false;
+    track.addEventListener('pointerdown', e => { active = true; sx = e.clientX; sy = e.clientY; try { track.setPointerCapture(e.pointerId); } catch {} });
+    track.addEventListener('pointerup', e => {
+      if (!active) return; active = false;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy)) return;
+      const toSettings = dx < 0;
+      pop.querySelectorAll('.moreTab').forEach(t => t.classList.toggle('on', t.dataset.moretab === (toSettings ? 'settings' : 'apps')));
+      track.style.transform = toSettings ? 'translateX(-50%)' : 'translateX(0)';
+      MORE_UI.page = toSettings ? 'settings' : 'apps';
+    });
+  }
+  if (MORE_UI.page === 'settings'){
+    pop.querySelectorAll('.moreTab').forEach(t => t.classList.toggle('on', t.dataset.moretab === 'settings'));
+    if (track) track.style.transform = 'translateX(-50%)';
+  }
 }
+
+const MORE_UI = { page: 'apps' };
+
 function toggleAppMore(){
   const pop = document.getElementById('appMorePop') || (appBar && appBar.element.querySelector('.morePop'));
   if (!pop){ renderAppBar(); return toggleAppMore(); }
-  pop.classList.toggle('open');
+  const open = !pop.classList.contains('open');
+  if (open){
+    buildMorePopup(pop);
+    pop.classList.add('open');
+  } else {
+    pop.classList.remove('open');
+  }
 }
+
 
 
 
@@ -2045,9 +2187,37 @@ function ringAt(x, y, k = .35){
 }
 function toggleMenu(v){ menu.hidden = v === undefined ? !menu.hidden : !v; }
 let toastT;
+function applyChipVisibility(){
+  const chip = document.getElementById('chip');
+  if (!chip) return;
+  const fpsOn = localStorage.getItem('skv-fps-chip') !== '0';
+  const statusOn = localStorage.getItem('skv-status-chip') !== '0';
+  /* Hide chip only when both FPS and status are off; FPS off still allows status text without fps */
+  chip.classList.toggle('chipHidden', !fpsOn && !statusOn);
+  chip.dataset.fps = fpsOn ? '1' : '0';
+  chip.dataset.status = statusOn ? '1' : '0';
+}
 function toast(t){ const el = $('#toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => el.style.opacity = 0, 2200); }
 const acts = {
   menu: () => toggleMenu(), close: () => toggleMenu(false),
+  toggleFps: () => {
+    const on = localStorage.getItem('skv-fps-chip') === '0';
+    localStorage.setItem('skv-fps-chip', on ? '1' : '0');
+    applyChipVisibility();
+    toast(on ? 'FPS meter on' : 'FPS meter off');
+    try { const pop = document.getElementById('appMorePop'); if (pop && pop.classList.contains('open')) buildMorePopup(pop); } catch {}
+  },
+  toggleStatusChip: () => {
+    const on = localStorage.getItem('skv-status-chip') === '0';
+    localStorage.setItem('skv-status-chip', on ? '1' : '0');
+    applyChipVisibility();
+    toast(on ? 'Status chip on' : 'Status chip off');
+    try { const pop = document.getElementById('appMorePop'); if (pop && pop.classList.contains('open')) buildMorePopup(pop); } catch {}
+  },
+  slotOpen: e => {
+    /* Open = focus + ensure live session for this slot (same as focus for triple-live) */
+    try { acts.slotFocus(e); } catch {}
+  },
   play: () => ytCmd(ytState === 1 ? 'pauseVideo' : 'playVideo'),
   back: () => ytCmd('seekTo', [Math.max(0, ytTime - 10), true]),
   fwd: () => ytCmd('seekTo', [ytTime + 10, true]),
@@ -3785,7 +3955,17 @@ function loop(now){
     PERF.browserHz = PERF.browserCount; PERF.browserCount = 0;
     fpsT = now;
     $('#dot').classList.toggle('ok', tips.length > 0);
-    $('#chipT').textContent = (hl ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    {
+      const fpsOn = localStorage.getItem('skv-fps-chip') !== '0';
+      const statusOn = localStorage.getItem('skv-status-chip') !== '0';
+      let t = '';
+      if (statusOn) t = hl ? (sides ? 'Hands: ' + sides : 'Show your hand') : 'Hands off';
+      if (fpsOn) t += (t ? ' · ' : '') + fps + ' fps';
+      if (statusOn) t += (motionOK && ori ? ' · Motion on' : ' · Motion off');
+      if (!t) t = '';
+      $('#chipT').textContent = t;
+      applyChipVisibility();
+    }
     let therm = PERF.thermal || '';
     try {
       const nb = typeof nativeBridge === 'function' ? nativeBridge() : null;
@@ -4032,6 +4212,7 @@ $('#go').addEventListener('click', async () => {
     /* Phase 12.4.1: wait for device orientation before placing panels (avoids behind-user bug) */
     function bootWorkspace(){
       try { restoreLayout(); } catch (e) { console.warn(e); try { applyDefaultWorkspace(); } catch {} }
+    try { applyChipVisibility(); } catch {}
       try {
         [monClaude, monChatGPT, monGrok, monGitHub, appBar, kb, web].filter(Boolean).forEach(o => lockPanelXform(o, 'boot'));
       } catch {}
