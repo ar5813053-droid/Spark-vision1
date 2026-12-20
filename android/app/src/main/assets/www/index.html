@@ -1691,6 +1691,26 @@ function placeRelativeToView(o, yawOffset, yOffset, dist){
   place(o, d, dist);
 }
 
+
+/** Sparse transform-write diagnostics (Phase 12.4.12). Not every frame. */
+const XFORM_DIAG = { last: 0, count: 0 };
+function xformDiagWrite(o, fn, space, nx, ny, nz){
+  try {
+    const now = performance.now();
+    if (now - XFORM_DIAG.last < 80 && XFORM_DIAG.count > 3) return;
+    if (now - XFORM_DIAG.last > 500) XFORM_DIAG.count = 0;
+    XFORM_DIAG.last = now; XFORM_DIAG.count++;
+    const id = (o && o.userData && o.userData.panelId) || '?';
+    const px = o ? o.position.x : 0, py = o ? o.position.y : 0, pz = o ? o.position.z : 0;
+    console.log('[XFORM-WRITE]', fn, id,
+      'fixed=' + !!(typeof SWM !== 'undefined' && SWM.fixed),
+      'active=' + (typeof MFSM !== 'undefined' ? MFSM.active : null),
+      'space=' + space,
+      'from', +px.toFixed(1), +py.toFixed(1), +pz.toFixed(1),
+      'to', +nx.toFixed(1), +ny.toFixed(1), +nz.toFixed(1));
+  } catch {}
+}
+
 function snapXform(o, reason){
   if (!o) return;
   const id = (o.userData && o.userData.panelId) || (o.element && o.element.className) || '?';
@@ -2221,6 +2241,8 @@ const acts = {
     const st = o.element.querySelector('.slotStatus');
     if (st) st.textContent = 'Live';
     o.element.querySelector('.slotPreview')?.classList.add('live');
+    /* Phase 12.4.12: visibility routing only — never enforce poses */
+    try { MFSM.enforceVisibilityOnly(); } catch {}
     MFSM.log('slotFocus-no-move');
     toast(o.userData.slotTitle || key);
   },
@@ -2422,20 +2444,7 @@ function endDrag(){
     } catch (err) { console.warn('orient recover', err); }
     o.userData._dragLock = false;
     try {
-      if (typeof MFSM !== 'undefined'){
-        const map = MFSM.map();
-        for (const k of Object.keys(map)){
-          if (map[k] === o){
-            MFSM.poses[k] = {
-              x: o.position.x, y: o.position.y, z: o.position.z,
-              qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
-              dist: o.userData.dist,
-              rot: Object.assign({}, o.userData.rot || {x:0,y:0,z:0}),
-              userHidden: !!o.userData._userHidden
-            };
-          }
-        }
-      }
+      syncPanelAuthority(o, 'endDrag');
       lockPanelXform(o, 'post-drag');
       saveLayout();
     } catch (e) { console.warn('endDrag save', e); }
@@ -2724,7 +2733,7 @@ function pinchEnd(){
   if (gestureMode === 'resize' || gestureMode === 'rotate'){
     if (resizeState && resizeState.o){
       resizeState.o.userData._dragLock = false;
-      try { MFSM.captureAll(); } catch {}
+      try { syncPanelAuthority(resizeState.o, 'post-resize'); } catch {}
       try { lockPanelXform(resizeState.o, 'post-resize'); } catch {}
       saveLayout();
     }
@@ -2945,19 +2954,19 @@ const MFSM = {
   applyPose(k){
     const o = this.map()[k]; const P = this.poses[k];
     if (!o || !P) return;
+    xformDiagWrite(o, 'MFSM.applyPose:'+k, 'world', P.x, P.y, P.z);
     o.position.set(P.x, P.y, P.z);
     o.quaternion.set(P.qx, P.qy, P.qz, P.qw);
     o.userData.dist = P.dist;
     o.userData.rot = Object.assign({}, P.rot);
     syncCurveMeshXform(o);
   },
-  enforce(){
+  /* Phase 12.4.12: visibility/input routing only — never write positions/quaternions */
+  enforceVisibilityOnly(){
     const map = this.map();
     Object.keys(map).forEach(k => {
       const o = map[k]; if (!o) return;
-      this.applyPose(k);
       if (k === this.active){
-        /* Phase 12.4.7: keep all monitors visible when triple-live; only mark active for input */
         o.userData._focusHidden = false;
         if (window._tripleLive){
           if (o.element){ o.element.hidden = false; o.element.style.opacity = '1'; }
@@ -2978,10 +2987,52 @@ const MFSM = {
         o.visible = true;
       }
     });
-    /* Live web only at active slot */
-    if (this.active && map[this.active] && web){
+    /* Triple-live: keep global web hidden; Fixed mode owns layout of monitors */
+    if (window._tripleLive && web && web.element){
+      web.element.hidden = true;
+      web.visible = false;
+    }
+    this.assertVisible();
+  },
+  enforce(){
+    /* Phase 12.4.12: under Fixed ON, poses must not overwrite SWM.locals-driven layout */
+    if (typeof SWM !== 'undefined' && SWM.fixed){
+      this.enforceVisibilityOnly();
+      return;
+    }
+    const map = this.map();
+    Object.keys(map).forEach(k => {
+      const o = map[k]; if (!o) return;
+      this.applyPose(k);
+      if (k === this.active){
+        o.userData._focusHidden = false;
+        if (window._tripleLive){
+          if (o.element){ o.element.hidden = false; o.element.style.opacity = '1'; }
+          o.visible = true;
+        } else {
+          o.userData._focusHidden = true;
+          if (o.element) o.element.hidden = true;
+          o.visible = false;
+        }
+      } else if (!o.userData._userHidden){
+        o.userData._focusHidden = false;
+        if (o.element){
+          o.element.hidden = false;
+          o.element.style.opacity = '1';
+          const box = o.element.querySelector('.wbox');
+          if (box) box.style.visibility = '';
+        }
+        o.visible = true;
+      }
+    });
+    /* Live web only when NOT triple-live */
+    if (window._tripleLive){
+      if (web && web.element){ web.element.hidden = true; }
+      if (web) web.visible = false;
+    } else if (this.active && map[this.active] && web){
       const P = this.poses[this.active];
       if (P){
+        xformDiagWrite(web, 'enforce-web-pose', 'world', P.x, P.y, P.z);
         web.position.set(P.x, P.y, P.z);
         web.quaternion.set(P.qx, P.qy, P.qz, P.qw);
         web.userData.dist = P.dist;
@@ -3042,6 +3093,49 @@ function ensureWorkspaceRoot(){
 }
 
 /** Capture current world pose of managed panels into local workspace coords relative to root. */
+
+/** Phase 12.4.12: after user drag/resize, update the store that owns transforms.
+ *  Fixed ON  → SWM.locals (and refresh MFSM.poses snapshot for Fixed OFF later)
+ *  Fixed OFF → MFSM.poses for that panel only
+ */
+function syncPanelAuthority(o, reason){
+  if (!o) return;
+  try {
+    if (typeof SWM !== 'undefined' && SWM.fixed){
+      const root = ensureWorkspaceRoot();
+      root.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+      const id = panelIdOf(o);
+      if (id){
+        const local = o.position.clone().applyMatrix4(inv);
+        SWM.locals[id] = {
+          lx: local.x, ly: local.y, lz: local.z,
+          qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
+          dist: o.userData.dist,
+          w: o.userData.panelW, h: o.userData.panelH
+        };
+        xformDiagWrite(o, (reason||'sync')+':locals', 'local', local.x, local.y, local.z);
+      }
+    }
+    /* Always refresh MFSM pose for this panel so Fixed OFF / restore stay coherent */
+    if (typeof MFSM !== 'undefined'){
+      const map = MFSM.map();
+      for (const k of Object.keys(map)){
+        if (map[k] === o){
+          MFSM.poses[k] = {
+            x: o.position.x, y: o.position.y, z: o.position.z,
+            qx: o.quaternion.x, qy: o.quaternion.y, qz: o.quaternion.z, qw: o.quaternion.w,
+            dist: o.userData.dist,
+            rot: Object.assign({}, o.userData.rot || {x:0,y:0,z:0}),
+            userHidden: !!o.userData._userHidden
+          };
+          break;
+        }
+      }
+    }
+  } catch (e) { console.warn('syncPanelAuthority', e); }
+}
+
 function captureWorkspaceLocals(){
   const root = ensureWorkspaceRoot();
   root.updateMatrixWorld(true);
@@ -3061,6 +3155,9 @@ function captureWorkspaceLocals(){
 }
 
 function applyWorkspaceLocals(){
+  /* Phase 12.4.12: SWM.locals is the ONLY transform authority while Fixed is ON.
+     Never call MFSM.enforce() here — absolute world poses would fight root-relative locals
+     and jump every monitor after Focus sets MFSM.active. */
   const root = ensureWorkspaceRoot();
   root.updateMatrixWorld(true);
   Object.keys(SWM.locals).forEach(id => {
@@ -3070,14 +3167,16 @@ function applyWorkspaceLocals(){
     const local = new THREE.Vector3(L.lx, L.ly, L.lz);
     const world = local.applyMatrix4(root.matrixWorld);
     o.position.copy(world);
-    /* Do not smash quaternion with absolute Euler — breaks upright facing */
     if (L.qx != null){
       o.quaternion.set(L.qx, L.qy, L.qz, L.qw);
     }
     if (L.dist) o.userData.dist = L.dist;
   });
-  /* After Fixed apply, re-assert monitor focus visibility/poses */
-  try { if (typeof MFSM !== 'undefined' && MFSM.active) MFSM.enforce(); } catch {}
+  /* Visibility-only refresh (no pose writes) when a slot is focused */
+  try {
+    if (typeof MFSM !== 'undefined' && MFSM.active)
+      MFSM.enforceVisibilityOnly();
+  } catch {}
 }
 
 function panelById(id){
