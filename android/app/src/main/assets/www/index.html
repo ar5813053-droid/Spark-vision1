@@ -426,6 +426,18 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .sparkStatus{font-size:11px;opacity:.85;padding:2px 8px;color:#9ef;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sparkBtn.stopAgent{color:#ff8a8a}
 
+
+/* Phase 12.4.20 Dual-lens VR Box */
+body.vr-box{background:#000;overflow:hidden}
+body.vr-box #hud, body.vr-box #dock, body.vr-box #flatBar{display:none !important}
+#vrCalib{position:fixed;inset:0;z-index:90;pointer-events:none;display:none}
+body.vr-box #vrCalib.on{display:block}
+#vrCalib svg{width:100%;height:100%}
+.vrEyeLabel{position:fixed;top:8px;font-size:12px;color:rgba(0,255,255,.35);z-index:91;pointer-events:none;display:none}
+body.vr-box.show-eye-labels .vrEyeLabel{display:block}
+.vrEyeLabel.L{left:25%;transform:translateX(-50%)}
+.vrEyeLabel.R{left:75%;transform:translateX(-50%)}
+
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -433,6 +445,8 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 <video id="cam" playsinline webkit-playsinline muted autoplay disablepictureinpicture></video>
 <canvas id="env"></canvas>
 <canvas id="gl"></canvas>
+<div id="vrCalib" aria-hidden="true"></div>
+<div class="vrEyeLabel L">L</div><div class="vrEyeLabel R">R</div>
 <div id="world"></div>
 <canvas id="fx"></canvas>
 <canvas id="hands"></canvas>
@@ -604,9 +618,202 @@ function updCam(){
 }
 const tv = new THREE.Vector3();
 function scrOf(v){ tv.copy(v).project(camera); return [(tv.x + 1) / 2 * W, (1 - tv.y) / 2 * H, tv.z]; }
-function rayDir(x, y){ return new THREE.Vector3(x / W * 2 - 1, -(y / H) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize(); }
+function rayDir(x, y){
+  if (VR.enabled){ const m = vrMapPointer(x, y); x = m.x; y = m.y; }
+  return new THREE.Vector3(x / W * 2 - 1, -(y / H) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
+}
 function fwd(){ return new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); }
 function flatFwd(){ const f = fwd(); f.y *= 0.5; return f.normalize(); }
+
+/* ===== Phase 12.4.20 Dual-Lens VR Box =====
+   Shared scene + state. WebGL true stereo (StereoCamera).
+   CSS3D remains single-camera (cyclopean) to avoid DOM duplication;
+   browser WebGL textures still get stereo parallax via glScene meshes. */
+const VR = {
+  enabled: false,
+  ipdMm: 63,
+  distortion: 0.22,
+  scale: 1.0,
+  alignX: 0,
+  alignY: 0,
+  depthScale: 1.0,
+  showGrid: false,
+  stereo: null,
+  eyeL: null,
+  eyeR: null
+};
+try {
+  const raw = localStorage.getItem('skv-vr-calib');
+  if (raw){
+    const o = JSON.parse(raw);
+    if (o && typeof o === 'object'){
+      if (o.ipdMm != null) VR.ipdMm = +o.ipdMm;
+      if (o.distortion != null) VR.distortion = +o.distortion;
+      if (o.scale != null) VR.scale = +o.scale;
+      if (o.alignX != null) VR.alignX = +o.alignX;
+      if (o.alignY != null) VR.alignY = +o.alignY;
+      if (o.depthScale != null) VR.depthScale = +o.depthScale;
+    }
+  }
+  VR.enabled = localStorage.getItem('skv-vr-box') === '1';
+} catch {}
+function vrSave(){
+  try {
+    localStorage.setItem('skv-vr-box', VR.enabled ? '1' : '0');
+    localStorage.setItem('skv-vr-calib', JSON.stringify({
+      ipdMm: VR.ipdMm, distortion: VR.distortion, scale: VR.scale,
+      alignX: VR.alignX, alignY: VR.alignY, depthScale: VR.depthScale
+    }));
+  } catch {}
+}
+function vrIpdWorld(){
+  /* Convert mm IPD to world units (panels live ~1000–1600 units away) */
+  return (VR.ipdMm / 1000) * 120 * (VR.depthScale || 1);
+}
+function ensureStereo(){
+  if (!VR.stereo){
+    VR.stereo = new THREE.StereoCamera();
+    VR.stereo.aspect = 0.5;
+  }
+  VR.stereo.eyeSep = vrIpdWorld();
+}
+
+function openVrSettings(){
+  let host = document.getElementById('vrSettingsPop');
+  if (!host){
+    host = document.createElement('div');
+    host.id = 'vrSettingsPop';
+    host.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:95;min-width:280px;max-width:92vw;padding:14px;border-radius:16px;background:rgba(10,14,22,.94);border:1px solid rgba(0,220,255,.35);color:#e8f7ff;font-size:13px;pointer-events:auto';
+    document.body.appendChild(host);
+  }
+  host.hidden = false;
+  host.innerHTML = '<b style="font-size:15px">VR Box Settings</b>' +
+    '<div style="opacity:.7;margin:6px 0 10px">Calibrate before inserting the phone</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+    btn('vrToggle', VR.enabled ? 'VR: ON' : 'VR: OFF') +
+    btn('vrGrid', 'Calib grid') +
+    btn('vrIpdDown', 'IPD −') + btn('vrIpdUp', 'IPD +') +
+    btn('vrDistDown', 'Distort −') + btn('vrDistUp', 'Distort +') +
+    btn('vrScaleDown', 'Scale −') + btn('vrScaleUp', 'Scale +') +
+    btn('vrAlignL', 'Align ←') + btn('vrAlignR', 'Align →') +
+    btn('vrAlignD', 'Align ↓') + btn('vrAlignU', 'Align ↑') +
+    btn('vrDepthDown', 'Depth −') + btn('vrDepthUp', 'Depth +') +
+    btn('vrReset', 'Reset') +
+    '</div>' +
+    '<div style="margin-top:10px;opacity:.75;font-size:11px">IPD ' + VR.ipdMm + ' mm · Distort ' + VR.distortion +
+    ' · Scale ' + VR.scale + ' · Depth ' + VR.depthScale + '</div>' +
+    '<button type="button" data-act="vrSettingsClose" style="margin-top:10px;width:100%;min-height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#cfe">Close</button>';
+  function btn(act, label){
+    return '<button type="button" data-act="' + act + '" style="min-height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,180,220,.12);color:#e8f7ff">' + label + '</button>';
+  }
+}
+
+function setVrBoxMode(on){
+  VR.enabled = !!on;
+  document.body.classList.toggle('vr-box', VR.enabled);
+  try {
+    if (VR.enabled && screen.orientation && screen.orientation.lock){
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch {}
+  try {
+    if (VR.enabled && document.documentElement.requestFullscreen){
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else if (!VR.enabled && document.fullscreenElement){
+      document.exitFullscreen().catch(() => {});
+    }
+  } catch {}
+  vrSave();
+  resize();
+  updateVrCalibGrid();
+  toast(VR.enabled ? 'VR Box mode ON' : 'Normal mode');
+}
+function updateVrCalibGrid(){
+  const el = document.getElementById('vrCalib');
+  if (!el) return;
+  if (!(VR.enabled && VR.showGrid)){
+    el.classList.remove('on');
+    el.innerHTML = '';
+    return;
+  }
+  el.classList.add('on');
+  /* Crosshair + circles for IPD / distortion alignment */
+  el.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">
+    <line x1="25" y1="0" x2="25" y2="100" stroke="rgba(0,255,255,.25)" stroke-width="0.15"/>
+    <line x1="75" y1="0" x2="75" y2="100" stroke="rgba(0,255,255,.25)" stroke-width="0.15"/>
+    <line x1="0" y1="50" x2="50" y2="50" stroke="rgba(0,255,255,.2)" stroke-width="0.15"/>
+    <line x1="50" y1="50" x2="100" y2="50" stroke="rgba(0,255,255,.2)" stroke-width="0.15"/>
+    <circle cx="25" cy="50" r="8" fill="none" stroke="rgba(0,255,255,.35)" stroke-width="0.2"/>
+    <circle cx="75" cy="50" r="8" fill="none" stroke="rgba(0,255,255,.35)" stroke-width="0.2"/>
+    <circle cx="25" cy="50" r="0.6" fill="rgba(0,255,255,.8)"/>
+    <circle cx="75" cy="50" r="0.6" fill="rgba(0,255,255,.8)"/>
+  </svg>`;
+}
+function vrResetCalib(){
+  VR.ipdMm = 63; VR.distortion = 0.22; VR.scale = 1; VR.alignX = 0; VR.alignY = 0; VR.depthScale = 1;
+  vrSave(); ensureStereo(); updateVrCalibGrid(); toast('VR calibration reset');
+}
+/** Map pointer from VR SBS screen space into full logical (mono) coordinates for hit-testing. */
+function vrMapPointer(x, y){
+  if (!VR.enabled) return { x, y, eye: 'c' };
+  const half = W * 0.5;
+  const eye = x < half ? 'L' : 'R';
+  const localX = x < half ? x : (x - half);
+  /* Map half-width viewport back to full virtual width used by mono projection */
+  const mx = (localX / half) * W;
+  const my = y;
+  /* Apply calibration offsets in screen space */
+  return { x: mx - VR.alignX * W * 0.01, y: my - VR.alignY * H * 0.01, eye };
+}
+function renderStereo(now){
+  ensureStereo();
+  VR.stereo.eyeSep = vrIpdWorld();
+  camera.updateMatrixWorld();
+  VR.stereo.update(camera);
+  const half = Math.floor(W / 2);
+  const ax = Math.round(VR.alignX * half * 0.01);
+  const ay = Math.round(VR.alignY * H * 0.01);
+  gl.setScissorTest(true);
+  /* Left eye */
+  gl.setViewport(ax, ay, half, H);
+  gl.setScissor(0, 0, half, H);
+  gl.render(glScene, VR.stereo.cameraL);
+  /* Right eye */
+  gl.setViewport(half + ax, ay, half, H);
+  gl.setScissor(half, 0, half, H);
+  gl.render(glScene, VR.stereo.cameraR);
+  gl.setScissorTest(false);
+  /* CSS3D: cyclopean view scaled for lens FOV — shared panels, no DOM clone */
+  const sc = VR.scale || 1;
+  try {
+    const world = document.getElementById('world');
+    if (world){
+      world.style.transformOrigin = '50% 50%';
+      world.style.transform = sc !== 1 ? ('scale(' + sc + ')') : '';
+    }
+  } catch {}
+  if (!flatO) css.render(scene, camera);
+  /* Lightweight barrel vignette approximation on FX canvas (not full mesh warp) */
+  if (VR.distortion > 0.01 && fxc && fx){
+    try {
+      const k = VR.distortion;
+      fx.save();
+      fx.globalCompositeOperation = 'source-over';
+      /* soft edge darkening per eye to aid lens sweet-spot */
+      const grdL = fx.createRadialGradient(W * 0.25, H * 0.5, H * 0.1, W * 0.25, H * 0.5, H * (0.55 - k * 0.2));
+      grdL.addColorStop(0, 'rgba(0,0,0,0)');
+      grdL.addColorStop(1, 'rgba(0,0,0,' + (0.15 + k * 0.35) + ')');
+      fx.fillStyle = grdL; fx.fillRect(0, 0, W * 0.5, H);
+      const grdR = fx.createRadialGradient(W * 0.75, H * 0.5, H * 0.1, W * 0.75, H * 0.5, H * (0.55 - k * 0.2));
+      grdR.addColorStop(0, 'rgba(0,0,0,0)');
+      grdR.addColorStop(1, 'rgba(0,0,0,' + (0.15 + k * 0.35) + ')');
+      fx.fillStyle = grdR; fx.fillRect(W * 0.5, 0, W * 0.5, H);
+      fx.restore();
+    } catch {}
+  }
+}
+
+
 
 /* ---------- floating screens ---------- */
 const panels = [];
@@ -1138,6 +1345,8 @@ function fillMoreGrid(grid, cat){
     add('Workspaces', 'wsOpen', null, '▦');
     add('Save workspace', 'wsSave', null, '💾');
     add('Reset workspace', 'wsReset', null, '↺');
+    add(VR.enabled ? 'VR Box: ON' : 'VR Box: OFF', 'vrToggle', null, '🥽');
+    add('VR Settings', 'vrSettings', null, '◎');
     return;
   }
   if (cat === 'window'){
@@ -2846,6 +3055,24 @@ const acts = {
     toast('Triple-monitor workspace restored');
   },
   exitMode: () => setMode('ui'),
+  
+  vrSettingsClose: () => { const h = document.getElementById('vrSettingsPop'); if (h) h.hidden = true; },
+  vrToggle: () => { setVrBoxMode(!VR.enabled); try { renderAppBar(); } catch {} },
+  vrSettings: () => { openVrSettings(); },
+  vrIpdUp: () => { VR.ipdMm = Math.min(80, VR.ipdMm + 1); vrSave(); ensureStereo(); toast('IPD ' + VR.ipdMm + ' mm'); },
+  vrIpdDown: () => { VR.ipdMm = Math.max(50, VR.ipdMm - 1); vrSave(); ensureStereo(); toast('IPD ' + VR.ipdMm + ' mm'); },
+  vrDistUp: () => { VR.distortion = Math.min(0.6, +(VR.distortion + 0.05).toFixed(2)); vrSave(); toast('Distortion ' + VR.distortion); },
+  vrDistDown: () => { VR.distortion = Math.max(0, +(VR.distortion - 0.05).toFixed(2)); vrSave(); toast('Distortion ' + VR.distortion); },
+  vrScaleUp: () => { VR.scale = Math.min(1.4, +(VR.scale + 0.05).toFixed(2)); vrSave(); toast('Scale ' + VR.scale); },
+  vrScaleDown: () => { VR.scale = Math.max(0.7, +(VR.scale - 0.05).toFixed(2)); vrSave(); toast('Scale ' + VR.scale); },
+  vrAlignL: () => { VR.alignX = Math.max(-8, VR.alignX - 1); vrSave(); toast('Align X ' + VR.alignX); },
+  vrAlignR: () => { VR.alignX = Math.min(8, VR.alignX + 1); vrSave(); toast('Align X ' + VR.alignX); },
+  vrAlignU: () => { VR.alignY = Math.min(8, VR.alignY + 1); vrSave(); toast('Align Y ' + VR.alignY); },
+  vrAlignD: () => { VR.alignY = Math.max(-8, VR.alignY - 1); vrSave(); toast('Align Y ' + VR.alignY); },
+  vrDepthUp: () => { VR.depthScale = Math.min(1.5, +(VR.depthScale + 0.05).toFixed(2)); vrSave(); ensureStereo(); toast('Depth ' + VR.depthScale); },
+  vrDepthDown: () => { VR.depthScale = Math.max(0.6, +(VR.depthScale - 0.05).toFixed(2)); vrSave(); ensureStereo(); toast('Depth ' + VR.depthScale); },
+  vrGrid: () => { VR.showGrid = !VR.showGrid; updateVrCalibGrid(); toast(VR.showGrid ? 'Calibration grid ON' : 'Grid OFF'); },
+  vrReset: () => { vrResetCalib(); },
   agentStop: () => {
     try {
       const nb = nativeBridge();
@@ -3206,8 +3433,13 @@ function focusToggle(o){
 function pinchStart(size){
   pinching = true;
   panelInteract = false;
+  /* VR Box: map SBS coordinates to mono logical space once per gesture */
+  if (VR.enabled){
+    const m = vrMapPointer(cur.x, cur.y);
+    cur.x = m.x; cur.y = m.y;
+  }
   /* 0) Resize handle — highest priority for BR grip */
-  const el0 = document.elementFromPoint(cur.x, cur.y);
+  const el0 = document.elementFromPoint(Math.max(0, Math.min(W - 1, cur.x)), Math.max(0, Math.min(H - 1, cur.y)));
   const rz = el0 && el0.closest && el0.closest('.rz-br, [data-act="panelResize"]');
   if (rz && (rz._obj || (rz.closest && rz.closest('.panel') && rz.closest('.panel')._obj))){
     const o = rz._obj || rz.closest('.panel')._obj;
@@ -4918,6 +5150,7 @@ function applyDefaultWorkspace(){
   try { MFSM.captureAll(); } catch {}
   try { startTripleLiveBrowsers(); } catch (e) { console.warn('triple live', e); }
   try { wpmInit(); renderWorkspaceSwitcher(); } catch (e) { console.warn('WPM', e); }
+  try { if (VR.enabled) setVrBoxMode(true); } catch (e) { console.warn('VR boot', e); }
   try {
     document.getElementById('muSearch')?.addEventListener('input', () => { musicApplyFilter(); musicRender(); });
     document.getElementById('fmSearch')?.addEventListener('change', (ev) => {
@@ -5267,7 +5500,18 @@ function loop(now){
     if (o.element && o.element.style.opacity && o.element.style.opacity !== '1' && o.element.style.opacity !== '')
       o.element.style.opacity = '1';
   }
-  gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
+  if (VR.enabled){
+    renderStereo(now);
+  } else {
+    gl.setScissorTest(false);
+    gl.setViewport(0, 0, W, H);
+    try {
+      const world = document.getElementById('world');
+      if (world) world.style.transform = '';
+    } catch {}
+    gl.render(glScene, camera);
+    if (!flatO) css.render(scene, camera);
+  }
   rafFrames++;
   const dtMs = now - lastRaf; lastRaf = now;
   PERF.frameMs = PERF.frameMs * 0.9 + dtMs * 0.1;
