@@ -374,6 +374,54 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .abWsChip{min-width:auto;padding:0 10px;font-size:11px;font-weight:700;color:#9ef;border-radius:999px;
   background:rgba(0,180,220,.15);border:1px solid rgba(0,220,255,.3)}
 
+
+/* Phase 12.4.18 Spark Music + File Manager */
+.panel.musicp, .panel.filesp{background:transparent !important;border:1px solid rgba(0,220,255,.28);border-radius:16px;overflow:hidden}
+.panel.musicp .wbox, .panel.filesp .wbox{background:rgba(12,14,20,.92);color:#e8f0ff;padding:0;overflow:hidden}
+.muApp{display:flex;flex-direction:column;height:100%;min-height:520px;font-size:13px}
+.muNav{display:flex;gap:4px;padding:8px 8px 0;overflow-x:auto;flex-shrink:0}
+.muNav button{flex:0 0 auto;min-height:32px;padding:6px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.06);color:#9ab;font-size:11px;font-weight:600}
+.muNav button.on{background:#5ee0ff;color:#001018;border-color:#5ee0ff}
+.muSearch{padding:8px;flex-shrink:0}
+.muSearch input{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid rgba(255,255,255,.15);
+  background:rgba(0,0,0,.35);color:#eef;padding:8px 10px;font-size:13px}
+.muList{flex:1;overflow-y:auto;padding:0 6px 8px}
+.muRow{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;border:none;width:100%;
+  background:transparent;color:#eef;text-align:left}
+.muRow:active,.muRow.on{background:rgba(0,180,220,.15)}
+.muArt{width:44px;height:44px;border-radius:8px;background:rgba(255,255,255,.08);object-fit:cover;flex-shrink:0;
+  display:grid;place-items:center;font-size:18px}
+.muMeta{flex:1;min-width:0}
+.muTitle{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muSub{font-size:11px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muDur{font-size:11px;opacity:.55;flex-shrink:0}
+.muMini{display:flex;align-items:center;gap:8px;padding:8px;border-top:1px solid rgba(255,255,255,.1);flex-shrink:0;
+  background:rgba(0,0,0,.35)}
+.muMini .muArt{width:36px;height:36px}
+.muCtrl{display:flex;gap:6px;align-items:center}
+.muCtrl button{min-width:36px;min-height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.15);
+  background:rgba(255,255,255,.08);color:#eef;font-size:14px}
+.muCtrl button.play{background:#5ee0ff;color:#001018;border-color:#5ee0ff;min-width:44px;min-height:44px;font-size:16px}
+.muNP{padding:12px;display:flex;flex-direction:column;gap:10px;align-items:center}
+.muNP .muArtLg{width:min(70%,200px);aspect-ratio:1;border-radius:12px;background:rgba(255,255,255,.08);
+  display:grid;place-items:center;font-size:48px;overflow:hidden}
+.muNP .muArtLg img{width:100%;height:100%;object-fit:cover}
+.muSeek{width:100%;accent-color:#5ee0ff}
+.muTimes{display:flex;justify-content:space-between;width:100%;font-size:11px;opacity:.7}
+.muNPCtrl{display:flex;align-items:center;justify-content:center;gap:12px;width:100%}
+.fmPath{padding:8px;font-size:12px;opacity:.85;word-break:break-all;border-bottom:1px solid rgba(255,255,255,.08)}
+.fmTools{display:flex;gap:4px;padding:6px 8px;flex-wrap:wrap}
+.fmTools button{min-height:32px;padding:4px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.06);color:#cfe;font-size:11px}
+.fmList{flex:1;overflow-y:auto;padding:4px 6px 10px;min-height:360px}
+.fmRow{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;width:100%;border:none;
+  background:transparent;color:#eef;text-align:left;font-size:12px}
+.fmRow:active{background:rgba(0,180,220,.12)}
+.fmIcon{width:28px;text-align:center;flex-shrink:0}
+.fmName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fmSize{opacity:.55;font-size:10px;flex-shrink:0}
+
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -875,6 +923,8 @@ function renderAppBar(){
   const primary = LAUNCHER.items.slice(0, 5).map((it, idx) => ({ name: it.name, act: 'launchApp', idx, icon: it.icon }));
   const items = [
     { name: 'Library', act: 'appManager' },
+    { name: 'Music', act: 'openMusic', icon: '🎵' },
+    { name: 'Files', act: 'openFiles', icon: '📁' },
     ...primary,
     { name: (typeof WPM !== 'undefined' && WPM.profiles[WPM.activeId] ? WPM.profiles[WPM.activeId].name : 'Workspace'), act: 'wsOpen', chip: true },
     { name: 'More', act: 'appMore' }
@@ -928,10 +978,69 @@ const wsSwitcher = makePanel(`
     <div class="slotCtl"><button type="button" class="btn-x" data-act="wsClose" title="Close">×</button></div>
   </div>
   <div class="wbox" id="wsSwitcherBody" style="padding:8px;max-height:360px;overflow-y:auto"></div>`, 320, 'wsp', 1100);
+
 if (wsSwitcher){
   wsSwitcher.userData.panelId = 'panel_ws';
   wsSwitcher.element.hidden = true;
 }
+
+/* Phase 12.4.18 — Spark Music (portrait mobile-style) */
+const musicPanel = makePanel(`
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Spark Music</b>
+    <div class="slotCtl">
+      <button type="button" class="btn-focus" data-act="musicNowPlaying" title="Now Playing">♫</button>
+      <button type="button" class="btn-x" data-act="musicClose" title="Close">×</button>
+    </div>
+  </div>
+  <div class="wbox"><div class="muApp" id="muApp">
+    <div class="muNav" id="muNav"></div>
+    <div class="muSearch"><input id="muSearch" type="text" placeholder="Search music" data-act="musicSearchFocus"/></div>
+    <div class="muList" id="muList"></div>
+    <div class="muMini" id="muMini">
+      <div class="muArt" id="muMiniArt">🎵</div>
+      <div class="muMeta"><div class="muTitle" id="muMiniTitle">Not playing</div>
+        <div class="muSub" id="muMiniArtist">—</div></div>
+      <div class="muCtrl">
+        <button type="button" data-act="musicToggle">▶</button>
+        <button type="button" data-act="musicNext">⏭</button>
+      </div>
+    </div>
+  </div></div>`, 360, 'musicp', 1100);
+if (musicPanel){
+  musicPanel.userData.panelId = 'panel_music';
+  musicPanel.userData.panelH = 640;
+  setPanelSize(musicPanel, 360, 640);
+  musicPanel.element.hidden = true;
+}
+
+const filesPanel = makePanel(`
+  <div class="wbar"><b style="margin-right:auto;padding-left:6px">Files</b>
+    <div class="slotCtl">
+      <button type="button" class="btn-focus" data-act="filesUp" title="Up">↑</button>
+      <button type="button" class="btn-x" data-act="filesClose" title="Close">×</button>
+    </div>
+  </div>
+  <div class="wbox" style="display:flex;flex-direction:column;min-height:480px">
+    <div class="fmPath" id="fmPath">Internal Storage</div>
+    <div class="fmTools">
+      <button type="button" data-act="filesRoot">Home</button>
+      <button type="button" data-act="filesCat" data-cat="downloads">Downloads</button>
+      <button type="button" data-act="filesCat" data-cat="music">Music</button>
+      <button type="button" data-act="filesCat" data-cat="pictures">Pictures</button>
+      <button type="button" data-act="filesCat" data-cat="documents">Docs</button>
+      <button type="button" data-act="filesMkdir">New folder</button>
+      <button type="button" data-act="filesRefresh">Refresh</button>
+    </div>
+    <div class="muSearch"><input id="fmSearch" type="text" placeholder="Search files"/></div>
+    <div class="fmList" id="fmList"></div>
+  </div>`, 400, 'filesp', 1100);
+if (filesPanel){
+  filesPanel.userData.panelId = 'panel_files';
+  filesPanel.userData.panelH = 560;
+  setPanelSize(filesPanel, 400, 560);
+  filesPanel.element.hidden = true;
+}
+
 
 
 function buildMorePopup(pop){
@@ -1044,6 +1153,8 @@ function fillMoreGrid(grid, cat){
   }
   /* all + apps */
   add('Library', 'appManager', null, '＋');
+  add('Spark Music', 'openMusic', null, '🎵');
+  add('Files', 'openFiles', null, '📁');
   LAUNCHER.items.forEach((it, idx) => add(it.name, 'launchApp', idx, it.icon));
   if (cat === 'all'){
     settings.slice(0, 3).forEach(([n, a, ic]) => add(n, a, null, ic));
@@ -2463,6 +2574,103 @@ const acts = {
       o.frequency.value = 660; g.gain.value = .25; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .4);
       toast('Heard a beep? Then the phone is fine. If not: volume up, silent/vibrate mode off'); } catch { toast('Tap Sound test with your finger'); } },
 
+
+  openMusic: () => openMusicPanel(),
+  musicClose: () => closeMusicPanel(),
+  musicNowPlaying: () => { MUSIC.view = 'now'; musicRender(); },
+  musicLibrary: () => { MUSIC.view = 'library'; musicRender(); },
+  musicTab: e => { MUSIC.tab = e.dataset.tab || 'tracks'; MUSIC.view = 'library'; musicRender(); },
+  musicRescan: () => { musicLoadLibrary(true); musicRender(); toast('Library scanned'); },
+  musicPlayId: e => { musicPlayId(e.dataset.id); },
+  musicToggle: () => {
+    const nb = nativeBridge(); if (!nb) return;
+    try {
+      if (MUSIC.state.playing && nb.musicPause) nb.musicPause();
+      else if (nb.musicResume) nb.musicResume();
+      musicRefreshState(); musicRender();
+    } catch {}
+  },
+  musicNext: () => { try { nativeBridge()?.musicNext(); musicRefreshState(); musicRender(); } catch {} },
+  musicPrev: () => { try { nativeBridge()?.musicPrev(); musicRefreshState(); musicRender(); } catch {} },
+  musicShuffle: () => {
+    try {
+      const on = !MUSIC.state.shuffle;
+      nativeBridge()?.musicShuffle(on);
+      MUSIC.state.shuffle = on;
+      musicRender();
+    } catch {}
+  },
+  musicRepeat: () => {
+    try {
+      const m = (MUSIC.state.repeat + 1) % 3;
+      nativeBridge()?.musicRepeat(m);
+      MUSIC.state.repeat = m;
+      musicRender();
+    } catch {}
+  },
+  musicFavToggle: () => {
+    const id = String(MUSIC.state.id);
+    if (MUSIC.fav.has(id)) MUSIC.fav.delete(id); else MUSIC.fav.add(id);
+    musicPersist(); musicRender();
+  },
+  musicPlNew: () => {
+    const name = 'Playlist ' + (Object.keys(MUSIC.playlists).length + 1);
+    MUSIC.playlists[name] = [];
+    musicPersist(); musicRender(); toast('Created ' + name);
+  },
+  musicPlPlay: e => {
+    const name = e.dataset.name;
+    const ids = MUSIC.playlists[name] || [];
+    if (!ids.length){ toast('Empty playlist'); return; }
+    const nb = nativeBridge();
+    try {
+      nb.musicSetQueue(JSON.stringify(ids), 0);
+      nb.musicPlay(String(ids[0]));
+      musicRefreshState(); musicRender();
+    } catch {}
+  },
+  musicSeek: e => {
+    const nb = nativeBridge(); if (!nb || !nb.musicSeek) return;
+    const v = Number(e.value || 0);
+    const dur = MUSIC.state.duration || 0;
+    if (dur > 0) nb.musicSeek(Math.floor(dur * v / 1000));
+  },
+  openFiles: () => openFilesPanel(),
+  filesClose: () => closeFilesPanel(),
+  filesRoot: () => { FILES.path = 'internal'; filesRefresh(); },
+  filesCat: e => { FILES.path = e.dataset.cat || 'internal'; filesRefresh(); },
+  filesRefresh: () => filesRefresh(),
+  filesUp: () => {
+    const p = (document.getElementById('fmPath') || {}).textContent || '';
+    const parent = p.replace(/\/[^/]+\/?$/, '') || 'internal';
+    FILES.path = parent.length < 2 ? 'internal' : parent;
+    filesRefresh();
+  },
+  filesOpenDir: e => { FILES.path = e.dataset.path; filesRefresh(); },
+  filesOpenFile: e => {
+    const path = e.dataset.path || '';
+    const name = e.dataset.name || '';
+    if (/\.(mp3|m4a|flac|wav|ogg|aac|opus)$/i.test(name)){
+      openMusicPanel();
+      /* Best-effort: rescan and match by path */
+      musicLoadLibrary(true);
+      const t = MUSIC.tracks.find(x => (x.path || '').endsWith(name) || (x.path === path));
+      if (t) musicPlayId(t.id);
+      else toast('Open from Music library if not listed');
+      return;
+    }
+    toast(name);
+  },
+  filesMkdir: () => {
+    const nb = nativeBridge(); if (!nb || !nb.filesMkdir) return;
+    const name = 'New Folder';
+    const path = (document.getElementById('fmPath') || {}).textContent || FILES.path;
+    try {
+      const r = JSON.parse(nb.filesMkdir(path, name) || '{}');
+      toast(r.ok ? 'Folder created' : (r.error || 'Failed'));
+      filesRefresh();
+    } catch {}
+  },
   wsOpen: () => {
     if (!wsSwitcher) return;
     wsSwitcher.element.hidden = false;
@@ -3278,6 +3486,308 @@ try {
 } catch { SWM.fixed = false; }
 
 
+
+/* ===== Phase 12.4.18 Spark Music + File Manager ===== */
+const MUSIC = {
+  tab: 'tracks',
+  tracks: [],
+  filtered: [],
+  view: 'library', /* library | now */
+  state: { playing: false, id: -1, title: '', artist: '', position: 0, duration: 0, shuffle: false, repeat: 0 },
+  fav: new Set(),
+  recent: [],
+  playlists: {},
+  poll: 0
+};
+try {
+  const f = JSON.parse(localStorage.getItem('skv-music-fav') || '[]');
+  f.forEach(id => MUSIC.fav.add(String(id)));
+  MUSIC.playlists = JSON.parse(localStorage.getItem('skv-music-pl') || '{}');
+  MUSIC.recent = JSON.parse(localStorage.getItem('skv-music-recent') || '[]');
+} catch {}
+
+function musicPersist(){
+  try {
+    localStorage.setItem('skv-music-fav', JSON.stringify([...MUSIC.fav]));
+    localStorage.setItem('skv-music-pl', JSON.stringify(MUSIC.playlists));
+    localStorage.setItem('skv-music-recent', JSON.stringify(MUSIC.recent.slice(0, 40)));
+  } catch {}
+}
+
+function openMusicPanel(){
+  if (!musicPanel) return;
+  musicPanel.element.hidden = false;
+  musicPanel.visible = true;
+  musicPanel.userData._wsHidden = false;
+  try {
+    if (!musicPanel.userData._placed){
+      const f = flatFwd().applyAxisAngle(UP, 0.65).add(new THREE.Vector3(0, -0.05, 0)).normalize();
+      place(musicPanel, f, 1050);
+      setPanelSize(musicPanel, 360, 640);
+      musicPanel.userData._placed = true;
+    }
+    uprightFaceToward(musicPanel, camera.position);
+  } catch {}
+  musicLoadLibrary(false);
+  musicRender();
+  musicStartPoll();
+}
+
+function closeMusicPanel(){
+  if (!musicPanel) return;
+  musicPanel.element.hidden = true;
+  musicPanel.visible = false;
+  /* do NOT stop playback */
+}
+
+function musicLoadLibrary(force){
+  const nb = nativeBridge();
+  if (!nb || !nb.musicScan){
+    MUSIC.tracks = [];
+    toast('Music requires the Spark Vision APK');
+    return;
+  }
+  try { if (nb.musicRequestPermission) nb.musicRequestPermission(); } catch {}
+  try {
+    const raw = nb.musicScan(!!force);
+    MUSIC.tracks = JSON.parse(raw || '[]');
+  } catch (e) {
+    console.warn('musicScan', e);
+    MUSIC.tracks = [];
+  }
+  musicApplyFilter();
+}
+
+function musicApplyFilter(){
+  const q = ((document.getElementById('muSearch') || {}).value || '').toLowerCase().trim();
+  let list = MUSIC.tracks.slice();
+  if (MUSIC.tab === 'favorites') list = list.filter(t => MUSIC.fav.has(String(t.id)));
+  if (MUSIC.tab === 'recent') {
+    const map = new Map(list.map(t => [String(t.id), t]));
+    list = MUSIC.recent.map(id => map.get(String(id))).filter(Boolean);
+  }
+  if (MUSIC.tab === 'artists'){
+    const seen = new Set();
+    list = list.filter(t => { const k = t.artist; if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  if (MUSIC.tab === 'albums'){
+    const seen = new Set();
+    list = list.filter(t => { const k = t.album + '|' + t.artist; if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  if (q){
+    list = list.filter(t =>
+      (t.title || '').toLowerCase().includes(q) ||
+      (t.artist || '').toLowerCase().includes(q) ||
+      (t.album || '').toLowerCase().includes(q));
+  }
+  MUSIC.filtered = list;
+}
+
+function musicFmt(ms){
+  ms = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = Math.floor(ms / 60), s = ms % 60;
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+function musicRender(){
+  if (!musicPanel || musicPanel.element.hidden) return;
+  const nav = document.getElementById('muNav');
+  const list = document.getElementById('muList');
+  if (!nav || !list) return;
+  const tabs = [
+    ['tracks', 'Tracks'], ['albums', 'Albums'], ['artists', 'Artists'],
+    ['favorites', 'Favorites'], ['recent', 'Recent'], ['playlists', 'Playlists']
+  ];
+  nav.innerHTML = '';
+  tabs.forEach(([id, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label;
+    b.className = MUSIC.tab === id ? 'on' : '';
+    b.dataset.act = 'musicTab'; b.dataset.tab = id;
+    nav.appendChild(b);
+  });
+  if (MUSIC.view === 'now'){
+    list.innerHTML = '';
+    const st = MUSIC.state;
+    const wrap = document.createElement('div');
+    wrap.className = 'muNP';
+    wrap.innerHTML =
+      '<button type="button" data-act="musicLibrary" style="align-self:flex-start;min-height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#cfe;padding:6px 10px">← Library</button>' +
+      '<div class="muArtLg" id="muArtLg">🎵</div>' +
+      '<div class="muTitle" style="font-size:16px;text-align:center">' + escapeHtml(st.title || 'Not playing') + '</div>' +
+      '<div class="muSub" style="text-align:center">' + escapeHtml(st.artist || '') + '</div>' +
+      '<button type="button" data-act="musicFavToggle" style="min-height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#eef;padding:6px 12px">' +
+        (MUSIC.fav.has(String(st.id)) ? '★ Favorited' : '☆ Favorite') + '</button>' +
+      '<input class="muSeek" id="muSeek" type="range" min="0" max="1000" value="0" data-act="musicSeek"/>' +
+      '<div class="muTimes"><span id="muPos">' + musicFmt(st.position) + '</span><span id="muDur">' + musicFmt(st.duration) + '</span></div>' +
+      '<div class="muNPCtrl">' +
+        '<button type="button" data-act="musicShuffle">' + (st.shuffle ? '🔀' : '🔀') + '</button>' +
+        '<button type="button" data-act="musicPrev">⏮</button>' +
+        '<button type="button" class="play" data-act="musicToggle">' + (st.playing ? '⏸' : '▶') + '</button>' +
+        '<button type="button" data-act="musicNext">⏭</button>' +
+        '<button type="button" data-act="musicRepeat">' + (st.repeat === 1 ? '🔂' : st.repeat === 2 ? '🔁' : '➡') + '</button>' +
+      '</div>';
+    list.appendChild(wrap);
+    const seek = document.getElementById('muSeek');
+    if (seek && st.duration > 0) seek.value = String(Math.floor(1000 * st.position / st.duration));
+  } else if (MUSIC.tab === 'playlists'){
+    list.innerHTML = '';
+    const mk = document.createElement('button');
+    mk.type = 'button'; mk.className = 'muRow'; mk.textContent = '+ New playlist';
+    mk.dataset.act = 'musicPlNew';
+    list.appendChild(mk);
+    Object.keys(MUSIC.playlists).forEach(name => {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'muRow';
+      row.innerHTML = '<div class="muArt">📂</div><div class="muMeta"><div class="muTitle">' +
+        escapeHtml(name) + '</div><div class="muSub">' + (MUSIC.playlists[name].length || 0) + ' tracks</div></div>';
+      row.dataset.act = 'musicPlPlay'; row.dataset.name = name;
+      list.appendChild(row);
+    });
+  } else {
+    musicApplyFilter();
+    list.innerHTML = '';
+    if (!MUSIC.filtered.length){
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding:16px;opacity:.7';
+      empty.textContent = MUSIC.tracks.length ? 'No matches' : 'No music found — grant audio permission and rescan';
+      list.appendChild(empty);
+      const scan = document.createElement('button');
+      scan.type = 'button'; scan.className = 'muRow'; scan.textContent = 'Rescan library';
+      scan.dataset.act = 'musicRescan';
+      list.appendChild(scan);
+    }
+    MUSIC.filtered.slice(0, 200).forEach(t => {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'muRow' + (String(t.id) === String(MUSIC.state.id) ? ' on' : '');
+      row.innerHTML = '<div class="muArt">🎵</div><div class="muMeta"><div class="muTitle">' +
+        escapeHtml(t.title) + '</div><div class="muSub">' + escapeHtml(t.artist) + ' · ' + escapeHtml(t.album) +
+        '</div></div><div class="muDur">' + musicFmt(t.duration) + '</div>';
+      row.dataset.act = 'musicPlayId';
+      row.dataset.id = String(t.id);
+      list.appendChild(row);
+    });
+  }
+  const mt = document.getElementById('muMiniTitle');
+  const ma = document.getElementById('muMiniArtist');
+  if (mt) mt.textContent = MUSIC.state.title || 'Not playing';
+  if (ma) ma.textContent = MUSIC.state.artist || '—';
+  const tb = document.querySelector('#muMini [data-act="musicToggle"]');
+  if (tb) tb.textContent = MUSIC.state.playing ? '⏸' : '▶';
+}
+
+function musicRefreshState(){
+  const nb = nativeBridge();
+  if (!nb || !nb.musicState) return;
+  try {
+    const st = JSON.parse(nb.musicState() || '{}');
+    MUSIC.state.playing = !!st.playing;
+    MUSIC.state.id = st.id;
+    MUSIC.state.title = st.title || MUSIC.state.title;
+    MUSIC.state.artist = st.artist || '';
+    MUSIC.state.position = st.position || 0;
+    MUSIC.state.duration = st.duration || 0;
+    MUSIC.state.shuffle = !!st.shuffle;
+    MUSIC.state.repeat = st.repeat || 0;
+  } catch {}
+}
+
+function musicStartPoll(){
+  if (MUSIC.poll) return;
+  MUSIC.poll = setInterval(() => {
+    if (!musicPanel || musicPanel.element.hidden) return;
+    musicRefreshState();
+    if (MUSIC.view === 'now') musicRender();
+    else {
+      const mt = document.getElementById('muMiniTitle');
+      const tb = document.querySelector('#muMini [data-act="musicToggle"]');
+      if (mt) mt.textContent = MUSIC.state.title || 'Not playing';
+      if (tb) tb.textContent = MUSIC.state.playing ? '⏸' : '▶';
+    }
+  }, 1000);
+}
+
+function musicPlayId(id){
+  const nb = nativeBridge();
+  if (!nb || !nb.musicPlay){ toast('Music needs APK'); return; }
+  try {
+    const ids = MUSIC.tracks.map(t => t.id);
+    if (nb.musicSetQueue) nb.musicSetQueue(JSON.stringify(ids), Math.max(0, ids.indexOf(Number(id))));
+    nb.musicPlay(String(id));
+    const t = MUSIC.tracks.find(x => String(x.id) === String(id));
+    if (t){
+      MUSIC.state.title = t.title; MUSIC.state.artist = t.artist; MUSIC.state.id = t.id;
+      MUSIC.recent = [String(id)].concat(MUSIC.recent.filter(x => x !== String(id))).slice(0, 40);
+      musicPersist();
+    }
+    musicRefreshState();
+    musicRender();
+  } catch (e) { console.warn(e); toast('Play failed'); }
+}
+
+/* File Manager */
+const FILES = { path: 'internal', stack: [], clip: null, clipMode: null };
+
+function openFilesPanel(){
+  if (!filesPanel) return;
+  filesPanel.element.hidden = false;
+  filesPanel.visible = true;
+  filesPanel.userData._wsHidden = false;
+  try {
+    if (!filesPanel.userData._placed){
+      const f = flatFwd().applyAxisAngle(UP, -0.65).add(new THREE.Vector3(0, -0.05, 0)).normalize();
+      place(filesPanel, f, 1050);
+      setPanelSize(filesPanel, 400, 560);
+      filesPanel.userData._placed = true;
+    }
+    uprightFaceToward(filesPanel, camera.position);
+  } catch {}
+  filesRefresh();
+}
+
+function closeFilesPanel(){
+  if (!filesPanel) return;
+  filesPanel.element.hidden = true;
+  filesPanel.visible = false;
+}
+
+function filesRefresh(){
+  const nb = nativeBridge();
+  const list = document.getElementById('fmList');
+  const pathEl = document.getElementById('fmPath');
+  if (!list) return;
+  if (!nb || !nb.filesList){
+    list.innerHTML = '<div style="padding:12px;opacity:.7">File Manager requires the Spark Vision APK and storage access.</div>';
+    return;
+  }
+  try {
+    const raw = nb.filesList(FILES.path);
+    const data = JSON.parse(raw || '{}');
+    if (pathEl) pathEl.textContent = data.path || FILES.path;
+    list.innerHTML = '';
+    if (!data.ok){
+      list.innerHTML = '<div style="padding:12px;opacity:.7">Cannot open folder: ' + escapeHtml(data.error || 'denied') + '</div>';
+      return;
+    }
+    (data.items || []).forEach(it => {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'fmRow';
+      const icon = it.dir ? '📁' : (/\.(mp3|m4a|flac|wav|ogg|aac|opus)$/i.test(it.name) ? '🎵' :
+        /\.(png|jpg|jpeg|gif|webp)$/i.test(it.name) ? '🖼' :
+        /\.(mp4|mkv|webm)$/i.test(it.name) ? '🎬' : '📄');
+      row.innerHTML = '<span class="fmIcon">' + icon + '</span><span class="fmName">' + escapeHtml(it.name) +
+        '</span><span class="fmSize">' + (it.dir ? '' : Math.round((it.size || 0) / 1024) + ' KB') + '</span>';
+      row.dataset.act = it.dir ? 'filesOpenDir' : 'filesOpenFile';
+      row.dataset.path = it.path;
+      row.dataset.name = it.name;
+      list.appendChild(row);
+    });
+  } catch (e) {
+    list.innerHTML = '<div style="padding:12px">Error listing files</div>';
+  }
+}
+
+
 /* ===== Phase 12.4.17 Multi-Workspace Profiles =====
    Same physical panels; each profile stores transforms + visibility.
    Switch = save A → hide via _wsHidden → apply B → show. No extra WebViews. */
@@ -3296,7 +3806,7 @@ const WPM_DEFAULTS = [
   { id: 'productivity', name: 'Productivity', icon: '☑' }
 ];
 function wpmManagedPanels(){
-  return [monClaude, monChatGPT, monGrok, monGitHub, appBar, kb, sparkBar, web, mapsPanel, stocks, tutorial, sparkMan, notifPanel]
+  return [monClaude, monChatGPT, monGrok, monGitHub, appBar, kb, sparkBar, web, mapsPanel, stocks, tutorial, sparkMan, notifPanel, musicPanel, filesPanel]
     .filter(Boolean);
 }
 function wpmCaptureSnapshot(){
@@ -4144,6 +4654,30 @@ function applyDefaultWorkspace(){
   try { MFSM.captureAll(); } catch {}
   try { startTripleLiveBrowsers(); } catch (e) { console.warn('triple live', e); }
   try { wpmInit(); renderWorkspaceSwitcher(); } catch (e) { console.warn('WPM', e); }
+  try {
+    document.getElementById('muSearch')?.addEventListener('input', () => { musicApplyFilter(); musicRender(); });
+    document.getElementById('fmSearch')?.addEventListener('change', (ev) => {
+      const q = ev.target.value || '';
+      const nb = nativeBridge();
+      if (!nb || !nb.filesSearch) return;
+      const root = (document.getElementById('fmPath')||{}).textContent || FILES.path;
+      try {
+        const data = JSON.parse(nb.filesSearch(root, q) || '{}');
+        const list = document.getElementById('fmList');
+        if (!list || !data.ok) return;
+        list.innerHTML = '';
+        (data.items||[]).forEach(it => {
+          const row = document.createElement('button');
+          row.type = 'button'; row.className = 'fmRow';
+          row.textContent = (it.dir ? '📁 ' : '📄 ') + it.name;
+          row.dataset.act = it.dir ? 'filesOpenDir' : 'filesOpenFile';
+          row.dataset.path = it.path; row.dataset.name = it.name;
+          list.appendChild(row);
+        });
+      } catch {}
+    });
+  } catch {}
+
   saveLayout();
 }
 

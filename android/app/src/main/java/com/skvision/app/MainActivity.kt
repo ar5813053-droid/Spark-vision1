@@ -1,5 +1,13 @@
 package com.skvision.app
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.IBinder
+import com.skvision.app.music.MusicLibrary
+import com.skvision.app.music.MusicPlaybackService
+import com.skvision.app.files.FileManagerBridge
+
 import android.util.Base64
 
 import com.skvision.app.ai.SparkAIManager
@@ -46,6 +54,20 @@ import androidx.core.view.WindowInsetsControllerCompat
  * presents the native browser as a controlled layer when JS calls SKVisionNative.
  */
 class MainActivity : AppCompatActivity() {
+    private var musicService: MusicPlaybackService? = null
+    private var musicBound = false
+    private val musicConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val b = service as? MusicPlaybackService.LocalBinder
+            musicService = b?.getService()
+            musicBound = true
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            musicBound = false
+            musicService = null
+        }
+    }
+
 
     private lateinit var vrWebView: WebView
     private lateinit var browserLayer: LinearLayout
@@ -688,4 +710,82 @@ class MainActivity : AppCompatActivity() {
 
     fun activeNotificationsJson(): String =
         SkNotificationListener.instance?.activeJson() ?: "[]"
+
+    private fun ensureMusicService() {
+        try {
+            val i = Intent(this, MusicPlaybackService::class.java)
+            startService(i)
+            bindService(i, musicConn, Context.BIND_AUTO_CREATE)
+        } catch (_: Exception) {}
+    }
+
+    fun musicScan(force: Boolean): String {
+        requestMusicPerms()
+        return MusicLibrary.tracksJson(this, force)
+    }
+    fun musicPlay(id: String?): String {
+        ensureMusicService()
+        val longId = id?.toLongOrNull() ?: return """{"ok":false}"""
+        musicService?.playTrack(longId)
+        // service may not be bound yet — start with intent
+        if (musicService == null) {
+            val i = Intent(this, MusicPlaybackService::class.java)
+            startService(i)
+            // retry shortly via bound path
+            android.os.Handler(mainLooper).postDelayed({
+                musicService?.playTrack(longId)
+            }, 400)
+        }
+        return musicService?.stateJson() ?: """{"ok":true,"pending":true,"id":$longId}"""
+    }
+    fun musicPause(): String { musicService?.pause(); return musicState() }
+    fun musicResume(): String { musicService?.play(); return musicState() }
+    fun musicNext(): String { musicService?.next(); return musicState() }
+    fun musicPrev(): String { musicService?.previous(); return musicState() }
+    fun musicSeek(ms: Long): String { musicService?.seek(ms); return musicState() }
+    fun musicState(): String = musicService?.stateJson() ?: """{"playing":false,"id":-1}"""
+    fun musicSetQueue(idsJson: String?, startIndex: Int): String {
+        try {
+            val arr = org.json.JSONArray(idsJson ?: "[]")
+            val ids = (0 until arr.length()).mapNotNull { arr.optLong(it, -1).takeIf { v -> v >= 0 } }
+            musicService?.setQueue(ids, startIndex)
+            return """{"ok":true}"""
+        } catch (e: Exception) {
+            return """{"ok":false}"""
+        }
+    }
+    fun musicShuffle(on: Boolean): String { musicService?.setShuffle(on); return musicState() }
+    fun musicRepeat(mode: Int): String { musicService?.setRepeat(mode); return musicState() }
+    fun musicRequestPermission(): String {
+        requestMusicPerms()
+        return """{"ok":true}"""
+    }
+    private fun requestMusicPerms() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                if (checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO), 991)
+                }
+            } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+                if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 991)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun filesList(path: String?): String = FileManagerBridge.listDir(this, path)
+    fun filesMkdir(path: String?, name: String?): String =
+        FileManagerBridge.mkdir(path ?: "", name ?: "New Folder")
+    fun filesRename(path: String?, newName: String?): String =
+        FileManagerBridge.rename(path ?: "", newName ?: "renamed")
+    fun filesDelete(path: String?): String = FileManagerBridge.delete(path ?: "")
+    fun filesCopy(src: String?, destDir: String?): String =
+        FileManagerBridge.copy(src ?: "", destDir ?: "")
+    fun filesMove(src: String?, destDir: String?): String =
+        FileManagerBridge.move(src ?: "", destDir ?: "")
+    fun filesProps(path: String?): String = FileManagerBridge.props(path ?: "")
+    fun filesSearch(root: String?, query: String?): String =
+        FileManagerBridge.search(root ?: "", query ?: "")
+
 }

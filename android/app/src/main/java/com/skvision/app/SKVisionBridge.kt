@@ -184,4 +184,67 @@ class SKVisionBridge(private val host: MainActivity) {
 
     @JavascriptInterface
     fun activeNotifications(): String = host.activeNotificationsJson()
+
+    // --- Phase 12.4.18 Music ---
+    @JavascriptInterface
+    fun musicScan(force: Boolean): String = host.musicScan(force)
+
+    @JavascriptInterface
+    fun musicPlay(id: String?): String = host.musicPlay(id)
+
+    @JavascriptInterface
+    fun musicPause(): String = host.musicPause()
+
+    @JavascriptInterface
+    fun musicResume(): String = host.musicResume()
+
+    @JavascriptInterface
+    fun musicNext(): String = host.musicNext()
+
+    @JavascriptInterface
+    fun musicPrev(): String = host.musicPrev()
+
+    @JavascriptInterface
+    fun musicSeek(ms: Float): String = host.musicSeek(ms.toLong())
+
+    @JavascriptInterface
+    fun musicState(): String = host.musicState()
+
+    @JavascriptInterface
+    fun musicSetQueue(idsJson: String?, startIndex: Int): String = host.musicSetQueue(idsJson, startIndex)
+
+    @JavascriptInterface
+    fun musicShuffle(on: Boolean): String = host.musicShuffle(on)
+
+    @JavascriptInterface
+    fun musicRepeat(mode: Int): String = host.musicRepeat(mode)
+
+    @JavascriptInterface
+    fun musicRequestPermission(): String = host.musicRequestPermission()
+
+    // --- Phase 12.4.18 Files ---
+    @JavascriptInterface
+    fun filesList(path: String?): String = host.filesList(path)
+
+    @JavascriptInterface
+    fun filesMkdir(path: String?, name: String?): String = host.filesMkdir(path, name)
+
+    @JavascriptInterface
+    fun filesRename(path: String?, newName: String?): String = host.filesRename(path, newName)
+
+    @JavascriptInterface
+    fun filesDelete(path: String?): String = host.filesDelete(path)
+
+    @JavascriptInterface
+    fun filesCopy(src: String?, destDir: String?): String = host.filesCopy(src, destDir)
+
+    @JavascriptInterface
+    fun filesMove(src: String?, destDir: String?): String = host.filesMove(src, destDir)
+
+    @JavascriptInterface
+    fun filesProps(path: String?): String = host.filesProps(path)
+
+    @JavascriptInterface
+    fun filesSearch(root: String?, query: String?): String = host.filesSearch(root, query)
+
 }
