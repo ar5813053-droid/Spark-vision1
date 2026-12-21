@@ -428,6 +428,12 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 
 
 /* Phase 12.4.20 Dual-lens VR Box */
+
+body.vr-box #world{width:100% !important;height:100% !important;left:0;top:0}
+body.vr-box #gl, body.vr-box #fx, body.vr-box #hands, body.vr-box #cam, body.vr-box #env{
+  width:100% !important;height:100% !important;object-fit:fill
+}
+
 body.vr-box{background:#000;overflow:hidden}
 body.vr-box #hud, body.vr-box #dock, body.vr-box #flatBar{display:none !important}
 #vrCalib{position:fixed;inset:0;z-index:90;pointer-events:none;display:none}
@@ -711,9 +717,16 @@ function openVrSettings(){
 function setVrBoxMode(on){
   VR.enabled = !!on;
   document.body.classList.toggle('vr-box', VR.enabled);
+  /* Phase 12.4.21: native Activity orientation (WebView orientation.lock is unreliable) */
+  try {
+    const nb = nativeBridge();
+    if (nb && nb.setVrMode) nb.setVrMode(!!on);
+  } catch {}
   try {
     if (VR.enabled && screen.orientation && screen.orientation.lock){
       screen.orientation.lock('landscape').catch(() => {});
+    } else if (!VR.enabled && screen.orientation && screen.orientation.unlock){
+      screen.orientation.unlock();
     }
   } catch {}
   try {
@@ -724,9 +737,22 @@ function setVrBoxMode(on){
     }
   } catch {}
   vrSave();
+  /* Resize after rotation settles — portrait dims must not drive stereo halves */
   resize();
+  setTimeout(resize, 200);
+  setTimeout(resize, 500);
+  setTimeout(() => {
+    resize();
+    if (VR.enabled && H > W){
+      console.warn('[VR] still portrait after orientation request W=' + W + ' H=' + H);
+      toast('Rotate phone to landscape for VR Box');
+    } else if (VR.enabled){
+      toast('VR Box landscape ON');
+    } else {
+      toast('Normal mode');
+    }
+  }, 700);
   updateVrCalibGrid();
-  toast(VR.enabled ? 'VR Box mode ON' : 'Normal mode');
 }
 function updateVrCalibGrid(){
   const el = document.getElementById('vrCalib');
@@ -769,18 +795,23 @@ function renderStereo(now){
   ensureStereo();
   VR.stereo.eyeSep = vrIpdWorld();
   camera.updateMatrixWorld();
+  /* Always horizontal side-by-side: if still portrait, swap logical axes so eyes are left/right on long edge after user rotates */
+  const landscape = W >= H;
+  const viewW = landscape ? W : H;
+  const viewH = landscape ? H : W;
+  VR.stereo.aspect = 0.5;
   VR.stereo.update(camera);
-  const half = Math.floor(W / 2);
+  const half = Math.floor(viewW / 2);
   const ax = Math.round(VR.alignX * half * 0.01);
-  const ay = Math.round(VR.alignY * H * 0.01);
+  const ay = Math.round(VR.alignY * viewH * 0.01);
   gl.setScissorTest(true);
-  /* Left eye */
-  gl.setViewport(ax, ay, half, H);
-  gl.setScissor(0, 0, half, H);
+  /* Left eye — left half of the landscape framebuffer */
+  gl.setViewport(Math.max(0, ax), Math.max(0, ay), half, viewH);
+  gl.setScissor(0, 0, half, viewH);
   gl.render(glScene, VR.stereo.cameraL);
   /* Right eye */
-  gl.setViewport(half + ax, ay, half, H);
-  gl.setScissor(half, 0, half, H);
+  gl.setViewport(half + ax, Math.max(0, ay), half, viewH);
+  gl.setScissor(half, 0, half, viewH);
   gl.render(glScene, VR.stereo.cameraR);
   gl.setScissorTest(false);
   /* CSS3D: cyclopean view scaled for lens FOV — shared panels, no DOM clone */
@@ -5464,6 +5495,10 @@ function handleNotifNative(detail){
 addEventListener('skvision-native', (ev) => {
   const d = ev.detail || {};
   if (d.event && String(d.event).startsWith('nl-')) handleNotifNative(d);
+  if (d.event === 'vr-orientation'){
+    resize();
+    setTimeout(resize, 100);
+  }
 });
 
 /* ---------- main loop ---------- */

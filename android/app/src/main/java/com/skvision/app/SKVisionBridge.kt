@@ -257,4 +257,13 @@ class SKVisionBridge(private val host: MainActivity) {
     @JavascriptInterface
     fun agentStop(): String = host.agentStop()
 
+
+    @JavascriptInterface
+    fun setVrMode(enabled: Boolean) {
+        host.setVrMode(enabled)
+    }
+
+    @JavascriptInterface
+    fun isLandscape(): Boolean = host.isLandscapeNow()
+
 }

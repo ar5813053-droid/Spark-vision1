@@ -16,6 +16,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.view.WindowManager
+import android.os.Build
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -803,5 +806,84 @@ class MainActivity : AppCompatActivity() {
     fun agentStop(): String {
         sparkAI?.stopAgent()
         return """{"ok":true}"""
+    }
+
+    private var vrModeActive = false
+
+    fun setVrMode(enabled: Boolean) {
+        runOnUiThread {
+            vrModeActive = enabled
+            try {
+                requestedOrientation = if (enabled) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                }
+            } catch (_: Exception) {}
+            try {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    @Suppress("DEPRECATION")
+                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    hideSystemUiImmersive()
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    @Suppress("DEPRECATION")
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    showSystemUi()
+                }
+            } catch (_: Exception) {}
+            // Notify WebView after layout settles
+            window.decorView.postDelayed({
+                try {
+                    vrWebView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'vr-orientation',landscape:" +
+                            isLandscapeNow() + "}}));",
+                        null
+                    )
+                } catch (_: Exception) {}
+            }, 250)
+            window.decorView.postDelayed({
+                try {
+                    vrWebView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('skvision-native',{detail:{event:'vr-orientation',landscape:" +
+                            isLandscapeNow() + "}}));",
+                        null
+                    )
+                } catch (_: Exception) {}
+            }, 600)
+        }
+    }
+
+    fun isLandscapeNow(): Boolean {
+        val dm = resources.displayMetrics
+        return dm.widthPixels >= dm.heightPixels
+    }
+
+    private fun hideSystemUiImmersive() {
+        try {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        } catch (_: Exception) {}
+    }
+
+    private fun showSystemUi() {
+        try {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+        } catch (_: Exception) {}
+    }
+
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && vrModeActive) hideSystemUiImmersive()
     }
 }
