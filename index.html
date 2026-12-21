@@ -2934,16 +2934,33 @@ function panelAt(x, y){
 let drag = null;  // {kind:'panel'|'obj', o, ...}
 /* Grab chrome (title/grab bar / toolbar) vs interactive content */
 function isPanelChrome(o, x, y){
+  /* Phase 12.4.18.1: window drag ONLY from title/grab chrome — never body content */
   if (!o || !o.element) return false;
   const el = document.elementFromPoint(x, y);
-  if (!el) return true;
-  if (el.closest && el.closest('.wcanvas, .wf, iframe, .spHost, .castC, .yt')) return false;
-  if (el.closest && el.closest('.grab, .wbar, .bar, .pctl, .wlinks, .clk, .wx, .abarp .grab')) return true;
-  if (o === appBar && el.closest && !el.closest('.dico, .morePop, button')) return true;
-  /* top strip of panel ~ grab */
-  const r = o.element.getBoundingClientRect();
-  if (!r.height) return true;
-  return (y - r.top) < Math.min(56, r.height * 0.18);
+  if (!el) return false;
+  /* Interactive / content surfaces — never treat as chrome */
+  if (el.closest && el.closest(
+    '.wcanvas, canvas.slotLive, .wf, iframe, .spHost, .castC, .yt, .muApp, .muList, .muNav, .muMini, .muNP, .fmList, .fmTools, .fmPath, .morePop, .moreGrid, .moreCell, .ncard, input, textarea, button, a, [data-act]'
+  )){
+    /* Title-bar buttons are still chrome for hit-testing buttons first (handled in pinchStart).
+       For drag classification, only pure title/grab without data-act counts as move handle. */
+    if (el.closest && el.closest('[data-act]') && !el.closest('.wbar, .grab')) return false;
+    if (el.closest && el.closest('.wcanvas, canvas.slotLive, .wf, iframe, .muList, .fmList, .moreGrid, input, textarea')) return false;
+  }
+  if (el.closest && el.closest('.grab, .wbar')){
+    /* Title bar background (not a control button) is the move handle */
+    if (el.closest && el.closest('button, [data-act], a, input')) return false;
+    return true;
+  }
+  if (o === appBar && el.closest && el.closest('.abarp') && !el.closest('.dico, .morePop, button, [data-act]')) return true;
+  return false;
+}
+function isContentTarget(x, y){
+  const el = document.elementFromPoint(x, y);
+  if (!el) return false;
+  if (el.closest && el.closest('button, a, input, textarea, [data-act], .muRow, .fmRow, .wsRow, .moreCell, .muSeek, .ncard')) return true;
+  if (el.closest && el.closest('.muList, .fmList, .muApp, .wbox, canvas.slotLive, .wcanvas, .moreGrid')) return true;
+  return false;
 }
 function startDrag(kind, o, x, y){
   if (!o) return;
@@ -3260,16 +3277,32 @@ function pinchStart(size){
   if (mode !== 'ui') return;
   const o = objAt(cur.x, cur.y);
   if (o){ startDrag('obj', o, cur.x, cur.y); return; }
-  /* 3) Panel grab — pinch-and-hold to drag any floating window */
+  /* 3) Panel interaction — drag ONLY from title chrome; content stays locked */
   const p = panelAt(cur.x, cur.y), now = performance.now();
-  if (p && lastPinch.o === p && now - lastPinch.t < 450){
-    clearTimeout(playTimer); lastPinch = {o: null, t: 0}; focusToggle(p); return;
+  if (!p){ pend = null; return; }
+  const chrome = isPanelChrome(p, cur.x, cur.y);
+  const content = isContentTarget(cur.x, cur.y);
+  if (!chrome && content){
+    /* Content pinch: do not arm window drag. Buttons already handled above. */
+    gestureMode = 'content';
+    pend = null;
+    lastPinch = { o: p, t: now };
+    return;
   }
-  if (p){
-    /* pending drag: starts after small move or short hold (pinch-and-hold) */
-    pend = {o: p, x: cur.x, y: cur.y, t: now, video: p === vid, content: false};
-    lastPinch = {o: p, t: now};
+  if (!chrome){
+    /* Over panel body but not chrome/content controls — still do not drag */
+    gestureMode = 'content';
+    pend = null;
+    lastPinch = { o: p, t: now };
+    return;
   }
+  /* Title/grab only: pending WINDOW_DRAG after movement threshold (not time-alone) */
+  if (p && lastPinch.o === p && now - lastPinch.t < 450 && chrome){
+    clearTimeout(playTimer); lastPinch = {o: null, t: 0}; /* double-pinch on title kept non-destructive */
+  }
+  pend = { o: p, x: cur.x, y: cur.y, t: now, video: p === vid, content: false, chrome: true };
+  lastPinch = { o: p, t: now };
+  gestureMode = 'tap_pending';
 }
 function pinchEnd(){
   if (gestureMode === 'button'){
@@ -3295,7 +3328,12 @@ function pinchEnd(){
   }
   pinching = false;
   if (pend && !drag && pend.video && performance.now() - pend.t < 350) playTimer = setTimeout(() => acts.play(), 380);
-  pend = null; stroke = null; endDrag();
+  if (gestureMode === 'content' || gestureMode === 'tap_pending'){
+    gestureMode = null;
+  }
+  pend = null; stroke = null;
+  if (drag) endDrag();
+  else { pinching = false; }
 }
 /* left/right hands (labels relative to the back / environment camera).
    handCfg.pointer = which hand drives the cursor; more roles can be assigned later. */
@@ -3343,7 +3381,11 @@ function handle(dt){
   // pinch (looser than v1 so it catches easier)
   if (!pinching && pd < .33) pinchStart(size);
   else if (pinching && pd > .5) pinchEnd();
-  if (pend && !drag && !panelInteract && (dist([cur.x, cur.y], [pend.x, pend.y]) > 14 || performance.now() - pend.t > 180)) startDrag('panel', pend.o, pend.x, pend.y);
+  /* WINDOW_DRAG only from chrome-armed pend + intentional movement (no time-only drag) */
+  if (pend && pend.chrome && !drag && !panelInteract && gestureMode !== 'content' && gestureMode !== 'interact' && gestureMode !== 'button'){
+    const moved = dist([cur.x, cur.y], [pend.x, pend.y]) > 18;
+    if (moved) startDrag('panel', pend.o, pend.x, pend.y);
+  }
   if (gestureMode === 'resize' && resizeState && pinching){
     const st = resizeState;
     let nw = st.w0, nh = st.h0;
