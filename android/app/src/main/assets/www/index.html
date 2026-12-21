@@ -645,10 +645,9 @@ function rayDir(x, y){
 function fwd(){ return new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); }
 function flatFwd(){ const f = fwd(); f.y *= 0.5; return f.normalize(); }
 
-/* ===== Phase 12.4.20 Dual-Lens VR Box =====
-   Shared scene + state. WebGL true stereo (StereoCamera).
-   CSS3D remains single-camera (cyclopean) to avoid DOM duplication;
-   browser WebGL textures still get stereo parallax via glScene meshes. */
+/* ===== Phase 12.4.20/22 VR Box — exact mono SBS mirror =====
+   One workspace render, duplicated to left and right halves.
+   No IPD/parallax until mirror is stable. */
 const VR = {
   enabled: false,
   ipdMm: 63,
@@ -656,6 +655,7 @@ const VR = {
   debugGrid: false,
   handScale: 1,
   cssStereo: true,
+  mirrorMode: true, /* exact SBS mono mirror — no parallax */
   scale: 1.0,
   alignX: 0,
   alignY: 0,
@@ -725,7 +725,6 @@ function syncVrCssClones(){
       try {
         const cloneEl = o.element.cloneNode(true);
         cloneEl.style.pointerEvents = 'none';
-        /* strip ids to avoid duplicate getElementById side effects */
         cloneEl.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
         c = new CSS3DObject(cloneEl);
         sceneR.add(c);
@@ -738,8 +737,22 @@ function syncVrCssClones(){
       c.position.copy(o.position);
       c.quaternion.copy(o.quaternion);
       c.scale.copy(o.scale);
-      /* match width */
       try { c.element.style.width = o.element.style.width; } catch {}
+      /* Copy live browser canvases — cloneNode leaves canvas blank (black panels) */
+      try {
+        const srcCvs = o.element.querySelectorAll('canvas');
+        const dstCvs = c.element.querySelectorAll('canvas');
+        for (let ci = 0; ci < srcCvs.length && ci < dstCvs.length; ci++){
+          const s = srcCvs[ci], d = dstCvs[ci];
+          if (s.width && s.height){
+            if (d.width !== s.width) d.width = s.width;
+            if (d.height !== s.height) d.height = s.height;
+            const ctx = d.getContext('2d');
+            if (ctx) ctx.drawImage(s, 0, 0);
+            d.style.display = s.style.display || '';
+          }
+        }
+      } catch {}
     }
   }
 }
@@ -841,7 +854,7 @@ function setVrBoxMode(on){
       console.warn('[VR] still portrait after orientation request W=' + W + ' H=' + H);
       toast('Rotate phone to landscape for VR Box');
     } else if (VR.enabled){
-      toast('VR Box landscape ON');
+      toast('VR Box mirror ON (identical L/R)');
     } else {
       toast('Normal mode');
     }
@@ -886,109 +899,75 @@ function vrMapPointer(x, y){
   return { x: mx - VR.alignX * W * 0.01, y: my - VR.alignY * H * 0.01, eye };
 }
 function renderStereo(now){
-  ensureStereo();
-  VR.stereo.eyeSep = vrIpdWorld();
-  camera.updateMatrixWorld();
-  const viewW = W;
+  /* Phase 12.4.22 mirror: ONE mono workspace, duplicated L/R — no eye separation */
+  const half = Math.max(1, Math.floor(W / 2));
   const viewH = H;
-  const half = Math.max(1, Math.floor(viewW / 2));
-  VR.stereo.aspect = 0.5;
-  VR.stereo.update(camera);
 
-  /* --- Passthrough: same monocular feed in BOTH eye halves (not true stereo camera) --- */
+  /* Force mono camera aspect for each half */
+  const savedAspect = camera.aspect;
+  camera.aspect = half / viewH;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+
+  /* 1) Identical passthrough in both halves */
   try {
-    if (cam && cam.videoWidth && world === 'room'){
+    if (fx) fx.clearRect(0, 0, W, H);
+    if (cam && cam.videoWidth && world === 'room' && fx){
       const vw = cam.videoWidth, vh = cam.videoHeight;
-      /* paint via a temp approach on FX underlay - clear fx first for this frame section */
-      if (fx && fxc){
-        fx.clearRect(0, 0, W, H);
-        for (let eye = 0; eye < 2; eye++){
-          const x0 = eye * half;
-          const s = Math.max(half / vw, viewH / vh);
-          const dw = vw * s, dh = vh * s;
-          const dx = x0 + (half - dw) / 2;
-          const dy = (viewH - dh) / 2;
-          fx.drawImage(cam, dx, dy, dw, dh);
-        }
-      }
+      const s = Math.max(half / vw, viewH / vh);
+      const dw = vw * s, dh = vh * s;
+      const dy = (viewH - dh) / 2;
+      const dx = (half - dw) / 2;
+      fx.drawImage(cam, dx, dy, dw, dh);
+      fx.drawImage(cam, half + dx, dy, dw, dh);
     }
-  } catch (e) { console.warn('VR cam', e); }
+  } catch (e) { console.warn('VR cam mirror', e); }
 
-  /* --- Diagnostic grid (optional): full rectangles both eyes --- */
-  if (VR.debugGrid && fx){
-    try {
-      fx.fillStyle = 'rgba(0,40,60,.35)';
-      fx.fillRect(0, 0, half, viewH);
-      fx.fillStyle = 'rgba(0,60,40,.35)';
-      fx.fillRect(half, 0, half, viewH);
-      fx.strokeStyle = 'rgba(0,255,255,.8)';
-      fx.lineWidth = 2;
-      for (let eye = 0; eye < 2; eye++){
-        const x0 = eye * half;
-        fx.strokeRect(x0 + 8, 8, half - 16, viewH - 16);
-        fx.beginPath();
-        fx.moveTo(x0 + half / 2, 8);
-        fx.lineTo(x0 + half / 2, viewH - 8);
-        fx.moveTo(x0 + 8, viewH / 2);
-        fx.lineTo(x0 + half - 8, viewH / 2);
-        fx.stroke();
-        fx.fillStyle = '#5ee0ff';
-        fx.font = 'bold 28px sans-serif';
-        fx.fillText(eye ? 'R' : 'L', x0 + half / 2 - 10, 40);
-      }
-    } catch {}
-  }
-
-  /* --- WebGL stereo (shared glScene, two eye cameras) --- */
-  const ax = Math.round(VR.alignX * half * 0.01);
-  const ay = Math.round(VR.alignY * viewH * 0.01);
-  gl.setClearColor(0x000000, 0); /* transparent so passthrough shows through */
+  /* 2) WebGL: same camera, both halves (no StereoCamera parallax) */
+  gl.setClearColor(0x000000, 0);
   gl.setScissorTest(true);
-  gl.setViewport(Math.max(0, ax), Math.max(0, ay), half, viewH);
+  gl.setViewport(0, 0, half, viewH);
   gl.setScissor(0, 0, half, viewH);
-  gl.render(glScene, VR.stereo.cameraL);
-  gl.setViewport(half + Math.max(0, ax), Math.max(0, ay), half, viewH);
+  gl.render(glScene, camera);
+  gl.setViewport(half, 0, half, viewH);
   gl.setScissor(half, 0, half, viewH);
-  gl.render(glScene, VR.stereo.cameraR);
+  gl.render(glScene, camera);
   gl.setScissorTest(false);
   gl.setViewport(0, 0, W, H);
 
-  /* --- CSS3D per-eye: left originals + right visual clones (shared state, no extra WebViews) --- */
+  /* 3) CSS3D: same mono camera on left (originals) + right (clones + canvas blit) */
   try {
     syncVrCssClones();
     setCssStereoLayout(true);
-    const half = Math.max(1, Math.floor(W / 2));
     if (!flatO){
-      css.setSize(half, H);
-      /* use stereo eye cameras for parallax on CSS3D panels */
-      css.render(scene, VR.stereo.cameraL);
+      css.setSize(half, viewH);
+      css.render(scene, camera);
       if (cssR && sceneR){
-        cssR.setSize(half, H);
-        cssR.render(sceneR, VR.stereo.cameraR);
+        cssR.setSize(half, viewH);
+        cssR.render(sceneR, camera);
       }
     }
-  } catch (e) { console.warn('CSS stereo', e); }
+  } catch (e) { console.warn('CSS mirror', e); }
 
-  /* Distortion vignette ONLY if user explicitly raises strength — never default black circles */
-  if (VR.distortion > 0.05 && fx){
+  /* 4) No vignette / distortion in mirror mode */
+  if (VR.debugGrid && fx){
     try {
-      const k = Math.min(0.45, VR.distortion);
-      /* soft edge only near corners of each half, leave center clear for UI */
-      const rInner = Math.min(half, viewH) * 0.42;
-      const rOuter = Math.min(half, viewH) * (0.72 + k * 0.15);
-      for (let eye = 0; eye < 2; eye++){
-        const cx = eye * half + half / 2;
-        const cy = viewH / 2;
-        const grd = fx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
-        grd.addColorStop(0, 'rgba(0,0,0,0)');
-        grd.addColorStop(0.7, 'rgba(0,0,0,0)');
-        grd.addColorStop(1, 'rgba(0,0,0,' + (0.25 + k * 0.4).toFixed(2) + ')');
-        fx.fillStyle = grd;
-        fx.fillRect(eye * half, 0, half, viewH);
-      }
+      fx.strokeStyle = 'rgba(0,255,255,.5)';
+      fx.lineWidth = 2;
+      fx.strokeRect(4, 4, half - 8, viewH - 8);
+      fx.strokeRect(half + 4, 4, half - 8, viewH - 8);
+      fx.fillStyle = '#5ee0ff';
+      fx.font = 'bold 22px sans-serif';
+      fx.fillText('L', half / 2 - 8, 28);
+      fx.fillText('R', half + half / 2 - 8, 28);
     } catch {}
   }
+
+  /* restore aspect for any non-VR math that reads camera.aspect this frame */
+  camera.aspect = savedAspect;
+  camera.updateProjectionMatrix();
 }
+
 
 
 
