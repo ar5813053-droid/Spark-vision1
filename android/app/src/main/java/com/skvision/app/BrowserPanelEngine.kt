@@ -560,24 +560,25 @@ class BrowserPanelEngine(
     }
 
     fun evaluateSnapshotJs(): String {
-        val w = webView ?: return """{"ok":false,"error":"no-webview"}"""
+        val w = webView ?: return "{\"ok\":false,\"error\":\"no-webview\"}"
         val latch = java.util.concurrent.CountDownLatch(1)
-        val box = arrayOf("""{"ok":false}""")
+        val box = arrayOf("{\"ok\":false}")
         mainHandler.post {
             try {
                 w.evaluateJavascript(PageReader.SNAPSHOT_JS) { result ->
                     var r = result ?: "null"
-                    if (r.startsWith(""") && r.endsWith(""")) {
-                        r = r.substring(1, r.length - 1)
-                            .replace("\\"", """)
-                            .replace("\\n", " ")
-                            .replace("\\\\", "\\")
+                    if (r.length >= 2 && r.first() == '"' && r.last() == '"') {
+                        try {
+                            r = org.json.JSONArray("[$r]").getString(0)
+                        } catch (_: Exception) {
+                            r = r.substring(1, r.length - 1)
+                        }
                     }
                     box[0] = r
                     latch.countDown()
                 }
             } catch (e: Exception) {
-                box[0] = """{"ok":false,"error":"${e.message}"}"""
+                box[0] = "{\"ok\":false,\"error\":\"eval\"}"
                 latch.countDown()
             }
         }
