@@ -788,4 +788,20 @@ class MainActivity : AppCompatActivity() {
     fun filesSearch(root: String?, query: String?): String =
         FileManagerBridge.search(root ?: "", query ?: "")
 
+
+    fun agentPageSnapshot(slot: String?): String {
+        val s = slot ?: activeBrowserSlot
+        val eng = panelEngines[s] ?: panelEngine ?: return """{"ok":false,"error":"no-engine"}"""
+        // Async snapshot is complex; use synchronous evaluate via BrowserPanelEngine helper if available
+        return eng.evaluateSnapshotJs()
+    }
+    fun agentClickNamed(slot: String?, name: String?): String {
+        val s = slot ?: activeBrowserSlot
+        val eng = panelEngines[s] ?: panelEngine ?: return """{"ok":false}"""
+        return eng.clickNamed(name ?: "")
+    }
+    fun agentStop(): String {
+        sparkAI?.stopAgent()
+        return """{"ok":true}"""
+    }
 }

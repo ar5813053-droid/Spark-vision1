@@ -247,4 +247,14 @@ class SKVisionBridge(private val host: MainActivity) {
     @JavascriptInterface
     fun filesSearch(root: String?, query: String?): String = host.filesSearch(root, query)
 
+
+    @JavascriptInterface
+    fun agentPageSnapshot(slot: String?): String = host.agentPageSnapshot(slot)
+
+    @JavascriptInterface
+    fun agentClickNamed(slot: String?, name: String?): String = host.agentClickNamed(slot, name)
+
+    @JavascriptInterface
+    fun agentStop(): String = host.agentStop()
+
 }

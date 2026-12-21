@@ -3,7 +3,12 @@ package com.skvision.app.ai
 import android.app.Activity
 import android.webkit.WebView
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
+import com.skvision.app.ai.agent.AgentState
+import com.skvision.app.ai.agent.ClarificationManager
+import com.skvision.app.ai.agent.IntentRouter
+import com.skvision.app.ai.agent.SecurityGuard
 
 /**
  * Orchestrates STT → parse → execute (JS bridge event) → TTS.
@@ -20,6 +25,11 @@ class SparkAIManager(
     private var state = State.IDLE
     private var pendingConfirm: ParsedCommand? = null
     private var lastExecAt = 0L
+    private val clarifier = ClarificationManager()
+    private var agentState = AgentState.IDLE
+    private var contextApp: String? = null
+    private var cancelled = false
+    private var lastStatus: String = ""
 
     var onState: ((State, String) -> Unit)? = null
 
@@ -58,6 +68,140 @@ class SparkAIManager(
     fun manualHtml(): String = CommandRegistry.manualHtmlSections()
     fun commandCount(): Int = CommandRegistry.all.size
 
+    
+    fun stopAgent() {
+        cancelled = true
+        clarifier.clear()
+        pendingConfirm = null
+        agentState = AgentState.CANCELLED
+        setState(State.IDLE, "Stopped")
+        tts.speak("Stopped")
+        pushAgent("CANCELLED", "Stopped")
+        cancelled = false
+        agentState = AgentState.IDLE
+    }
+
+    fun agentStatus(): String = lastStatus
+
+    private fun pushAgent(state: String, detail: String) {
+        lastStatus = detail
+        try {
+            val payload = JSONObject()
+                .put("type", "agent")
+                .put("state", state)
+                .put("detail", detail)
+                .put("contextApp", contextApp ?: "")
+            val js = "window.dispatchEvent(new CustomEvent('spark-ai',{detail:$payload}));"
+            activity.runOnUiThread {
+                webView.evaluateJavascript(js, null)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun handleAgentUtterance(text: String): Boolean {
+        cancelled = false
+        // Clarification short answer
+        val resolved = clarifier.resolveShortAnswer(text)
+        if (resolved == "__cancel__") {
+            tts.speak("Cancelled")
+            pushAgent("CANCELLED", "Cancelled")
+            agentState = AgentState.IDLE
+            setState(State.IDLE, "")
+            return true
+        }
+        val pending = clarifier.pending
+        if (pending != null && resolved != null) {
+            val merged = pending.originalText + " " + resolved
+            clarifier.clear()
+            return handleAgentUtterance(merged)
+        }
+        if (pending != null && resolved == null) {
+            // still waiting
+            val intent = IntentRouter.route(text, contextApp)
+            if (intent.name != "unknown" && intent.name != pending.intent) {
+                clarifier.clear()
+                // fall through as new command
+            } else {
+                tts.speak("Please choose: " + pending.options.joinToString(" or "))
+                pushAgent("WAITING_FOR_CLARIFICATION", pending.options.joinToString(", "))
+                setState(State.IDLE, "")
+                return true
+            }
+        }
+
+        agentState = AgentState.UNDERSTANDING
+        pushAgent("UNDERSTANDING", text)
+        if (SecurityGuard.looksSensitiveRequest(text)) {
+            agentState = AgentState.WAITING_FOR_USER
+            tts.speak("For your security, I can't enter sensitive information. Please enter it manually.")
+            pushAgent("WAITING_FOR_USER", "Manual sensitive input required")
+            // Ask JS to open keyboard
+            pushEvent("open_keyboard", "sensitive")
+            setState(State.IDLE, "")
+            return true
+        }
+
+        val intent = IntentRouter.route(text, contextApp)
+        if (intent.name == "stop_agent") {
+            stopAgent()
+            return true
+        }
+        if (intent.name == "status") {
+            tts.speak(if (lastStatus.isBlank()) "I'm idle" else lastStatus)
+            setState(State.IDLE, "")
+            return true
+        }
+        if (intent.name == "unknown") {
+            return false // fall back to deterministic parser
+        }
+
+        if (intent.ambiguousApps.isNotEmpty() && intent.slots["app"].isNullOrBlank()) {
+            agentState = AgentState.WAITING_FOR_CLARIFICATION
+            clarifier.ask(
+                taskId = System.currentTimeMillis().toString(),
+                original = text,
+                intent = intent.name,
+                options = intent.ambiguousApps
+            )
+            tts.speak("Which application's settings should I open?")
+            pushAgent("WAITING_FOR_CLARIFICATION", intent.ambiguousApps.joinToString(", "))
+            setState(State.IDLE, "")
+            return true
+        }
+
+        intent.slots["app"]?.let { contextApp = it }
+        agentState = AgentState.EXECUTING
+        pushAgent("EXECUTING", intent.name)
+        // Dispatch structured agent action to JS for spatial execution
+        try {
+            val payload = JSONObject()
+                .put("type", "agent_action")
+                .put("intent", intent.name)
+                .put("slots", JSONObject().also { o -> intent.slots.forEach { (k,v) -> o.put(k, v) } })
+                .put("contextApp", contextApp ?: "")
+            val js = "window.dispatchEvent(new CustomEvent('spark-ai',{detail:$payload}));"
+            activity.runOnUiThread { webView.evaluateJavascript(js, null) }
+        } catch (e: Exception) {
+            Log.w("SparkAI", "agent dispatch", e)
+        }
+        val spoken = when (intent.name) {
+            "open_app" -> "Opening ${intent.slots["app"]}"
+            "youtube_search" -> "Searching YouTube"
+            "open_settings" -> "Opening settings"
+            "read_page" -> "Reading the page"
+            "send_message" -> "Sending message"
+            "music_play" -> "Playing music"
+            "list_windows" -> "Checking open windows"
+            else -> "Working on it"
+        }
+        tts.speak(spoken)
+        setState(State.IDLE, "")
+        agentState = AgentState.COMPLETED
+        pushAgent("COMPLETED", spoken)
+        return true
+    }
+
+
     private fun onRecognized(text: String) {
         stt.stop()
         setState(State.PROCESSING, text)
@@ -66,6 +210,11 @@ class SparkAIManager(
         if (now - lastExecAt < 400) {
             Log.i("SparkAI", "VOICE_COMMAND_FAILED debounce")
             setState(State.IDLE, "")
+            return
+        }
+        // Phase 12.4.19 agent path (clarification + NLU) before deterministic commands
+        if (handleAgentUtterance(text)) {
+            lastExecAt = now
             return
         }
         val pending = pendingConfirm

@@ -422,6 +422,10 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .fmName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fmSize{opacity:.55;font-size:10px;flex-shrink:0}
 
+
+.sparkStatus{font-size:11px;opacity:.85;padding:2px 8px;color:#9ef;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sparkBtn.stopAgent{color:#ff8a8a}
+
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -2842,6 +2846,14 @@ const acts = {
     toast('Triple-monitor workspace restored');
   },
   exitMode: () => setMode('ui'),
+  agentStop: () => {
+    try {
+      const nb = nativeBridge();
+      if (nb && nb.agentStop) nb.agentStop();
+      agentSetStatus('Stopped');
+      toast('Agent stopped');
+    } catch {}
+  },
   sparkAi: () => {
     const nb = sparkNative();
     if (!nb || !nb.sparkListen){ toast('Voice needs the Android APK'); return; }
@@ -3829,6 +3841,216 @@ function filesRefresh(){
   }
 }
 
+
+
+/* ===== Phase 12.4.19 Spark Autonomous Agent (JS executor) ===== */
+const SparkAgent = {
+  state: 'IDLE',
+  contextApp: null,
+  lastDetail: ''
+};
+function agentSetStatus(detail){
+  SparkAgent.lastDetail = detail || '';
+  const el = document.getElementById('sparkStatus');
+  if (el) el.textContent = detail || 'Idle';
+}
+function agentWindowRegistry(){
+  const rows = [];
+  const push = (id, app, o, url) => {
+    if (!o || !o.element) return;
+    rows.push({
+      id, app,
+      title: (o.userData && o.userData.slotTitle) || app,
+      url: url || '',
+      visible: !o.element.hidden && !o.userData._wsHidden,
+      focused: (window._activeSlot && slotKeyForPanel(o) === window._activeSlot)
+    });
+  };
+  try {
+    push('panel_claude', 'claude', monClaude, 'https://claude.ai/');
+    push('panel_chatgpt', 'chatgpt', monChatGPT, 'https://chatgpt.com/');
+    push('panel_grok', 'grok', monGrok, 'https://grok.x.ai/');
+    push('panel_github', 'github', monGitHub, 'https://github.com/');
+    push('panel_music', 'music', musicPanel, '');
+    push('panel_files', 'files', filesPanel, '');
+    push('panel_web', 'browser', web, '');
+  } catch {}
+  return rows;
+}
+function agentFocusApp(app){
+  const map = {
+    claude: () => acts.slotFocus && acts.slotFocus({ dataset: { slot: 'monC' } }),
+    chatgpt: () => acts.slotFocus && acts.slotFocus({ dataset: { slot: 'monL' } }),
+    grok: () => acts.slotFocus && acts.slotFocus({ dataset: { slot: 'monR' } }),
+    github: () => acts.slotFocus && acts.slotFocus({ dataset: { slot: 'monGH' } }),
+    music: () => openMusicPanel(),
+    files: () => openFilesPanel(),
+    youtube: () => { try { if (acts.ytHere) acts.ytHere(); else if (typeof openWeb === 'function') openWeb('https://www.youtube.com/'); } catch {} },
+    google: () => { try { if (typeof openWeb === 'function') openWeb('https://www.google.com/'); } catch {} },
+    keyboard: () => { try { if (kb){ kb.element.hidden = false; kb.visible = true; } } catch {} }
+  };
+  const fn = map[app];
+  if (fn){ fn(); SparkAgent.contextApp = app; return true; }
+  return false;
+}
+function agentSlotForApp(app){
+  return ({ claude: 'monC', chatgpt: 'monL', grok: 'monR', github: 'monGH' })[app] || window._activeSlot || 'monC';
+}
+function agentExecuteIntent(detail){
+  if (!detail || !detail.intent) return;
+  const intent = detail.intent;
+  const slots = detail.slots || {};
+  if (detail.contextApp) SparkAgent.contextApp = detail.contextApp;
+  agentSetStatus(intent);
+  try {
+    if (intent === 'list_windows'){
+      const w = agentWindowRegistry().filter(x => x.visible).map(x => x.app).join(', ');
+      agentSetStatus(w || 'None open');
+      toast(w || 'No windows');
+      return;
+    }
+    if (intent === 'open_app'){
+      agentFocusApp(slots.app);
+      agentSetStatus('Opened ' + slots.app);
+      return;
+    }
+    if (intent === 'open_settings'){
+      const app = slots.app || SparkAgent.contextApp;
+      if (app) agentFocusApp(app);
+      const nb = nativeBridge();
+      const slot = agentSlotForApp(app || 'chatgpt');
+      setTimeout(() => {
+        try {
+          if (nb && nb.agentClickNamed){
+            const r = nb.agentClickNamed(slot, 'settings');
+            agentSetStatus('Settings: ' + r);
+          }
+        } catch {}
+      }, 800);
+      return;
+    }
+    if (intent === 'click_named'){
+      const app = slots.app || SparkAgent.contextApp;
+      if (app) agentFocusApp(app);
+      const nb = nativeBridge();
+      const slot = agentSlotForApp(app || 'chatgpt');
+      setTimeout(() => {
+        try {
+          if (nb && nb.agentClickNamed){
+            const r = nb.agentClickNamed(slot, slots.name || 'history');
+            agentSetStatus(String(r));
+          }
+        } catch {}
+      }, 600);
+      return;
+    }
+    if (intent === 'youtube_search'){
+      agentFocusApp('youtube');
+      const q = slots.query || '';
+      setTimeout(() => {
+        try {
+          if (typeof openWeb === 'function')
+            openWeb('https://www.youtube.com/results?search_query=' + encodeURIComponent(q));
+        } catch {}
+        agentSetStatus('YouTube: ' + q);
+      }, 400);
+      return;
+    }
+    if (intent === 'play_first_video'){
+      const nb = nativeBridge();
+      const slot = window._activeSlot || 'monC';
+      setTimeout(() => {
+        try { if (nb && nb.agentClickNamed) nb.agentClickNamed(slot, 'play'); } catch {}
+        agentSetStatus('Play first');
+      }, 500);
+      return;
+    }
+    if (intent === 'scroll'){
+      const nb = nativeBridge();
+      try {
+        if (nb && nb.scroll) nb.scroll(0, slots.dir === 'up' ? -400 : 400);
+      } catch {}
+      return;
+    }
+    if (intent === 'navigate'){
+      const nb = nativeBridge();
+      try { if (slots.action === 'back' && nb.browserBack) nb.browserBack(); } catch {}
+      return;
+    }
+    if (intent === 'close_window'){
+      const app = SparkAgent.contextApp;
+      if (app === 'music') closeMusicPanel();
+      else if (app === 'files') closeFilesPanel();
+      else if (app === 'claude') acts.slotClose && acts.slotClose({ dataset: { slot: 'monC' } });
+      else if (app === 'chatgpt') acts.slotClose && acts.slotClose({ dataset: { slot: 'monL' } });
+      else if (app === 'grok') acts.slotClose && acts.slotClose({ dataset: { slot: 'monR' } });
+      agentSetStatus('Closed');
+      return;
+    }
+    if (intent === 'workspace'){
+      const name = (slots.name || '').toLowerCase();
+      const id = (['coding','research','entertainment','productivity'].find(x => name.includes(x))) || name;
+      if (typeof wpmSwitch === 'function') wpmSwitch(id);
+      agentSetStatus('Workspace ' + id);
+      return;
+    }
+    if (intent === 'music_play'){
+      openMusicPanel();
+      try { acts.musicToggle && acts.musicToggle(); } catch {}
+      agentSetStatus('Music');
+      return;
+    }
+    if (intent === 'send_message'){
+      const nb = nativeBridge();
+      try {
+        if (nb && nb.typeText) nb.typeText(slots.text || 'hi');
+        /* Try send button */
+        setTimeout(() => {
+          try { nb.agentClickNamed(window._activeSlot || 'monL', 'send'); } catch {}
+        }, 300);
+      } catch {}
+      agentSetStatus('Sent');
+      return;
+    }
+    if (intent === 'read_page'){
+      const nb = nativeBridge();
+      try {
+        const snap = nb.agentPageSnapshot(window._activeSlot || 'monC');
+        const data = JSON.parse(snap || '{}');
+        agentSetStatus((data.title || 'Page') + ' — ' + ((data.text || '').slice(0, 40)));
+        toast((data.title || '') + ': ' + ((data.text || '').slice(0, 80)));
+      } catch { agentSetStatus('Read failed'); }
+      return;
+    }
+    if (intent === 'move_window'){
+      const o = panelById(SparkAgent.contextApp === 'chatgpt' ? 'panel_chatgpt' :
+        SparkAgent.contextApp === 'claude' ? 'panel_claude' :
+        SparkAgent.contextApp === 'grok' ? 'panel_grok' : null);
+      if (o){
+        const dx = slots.dir === 'left' ? -200 : 200;
+        o.position.x += dx;
+        try { syncPanelAuthority(o, 'agent-move'); } catch {}
+      }
+      return;
+    }
+  } catch (e) {
+    console.warn('agentExecute', e);
+    agentSetStatus('Failed');
+  }
+}
+addEventListener('spark-ai', (ev) => {
+  const d = ev.detail || {};
+  if (d.type === 'agent' || d.state){
+    agentSetStatus((d.state ? d.state + ': ' : '') + (d.detail || ''));
+    if (d.contextApp) SparkAgent.contextApp = d.contextApp;
+  }
+  if (d.type === 'agent_action' || d.intent){
+    agentExecuteIntent(d);
+  }
+  if (d.type === 'open_keyboard' || d === 'open_keyboard'){
+    try { if (kb){ kb.element.hidden = false; kb.visible = true; } } catch {}
+  }
+});
 
 /* ===== Phase 12.4.17 Multi-Workspace Profiles =====
    Same physical panels; each profile stores transforms + visibility.

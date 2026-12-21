@@ -1,5 +1,7 @@
 package com.skvision.app
 
+import com.skvision.app.ai.agent.PageReader
+
 import android.annotation.SuppressLint
 import android.app.Presentation
 import android.content.Context
@@ -555,5 +557,52 @@ class BrowserPanelEngine(
             )
             webView.layout(0, 0, WIDTH, HEIGHT)
         }
+    }
+
+    fun evaluateSnapshotJs(): String {
+        val w = webView ?: return """{"ok":false,"error":"no-webview"}"""
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val box = arrayOf("""{"ok":false}""")
+        mainHandler.post {
+            try {
+                w.evaluateJavascript(PageReader.SNAPSHOT_JS) { result ->
+                    var r = result ?: "null"
+                    if (r.startsWith(""") && r.endsWith(""")) {
+                        r = r.substring(1, r.length - 1)
+                            .replace("\\"", """)
+                            .replace("\\n", " ")
+                            .replace("\\\\", "\\")
+                    }
+                    box[0] = r
+                    latch.countDown()
+                }
+            } catch (e: Exception) {
+                box[0] = """{"ok":false,"error":"${e.message}"}"""
+                latch.countDown()
+            }
+        }
+        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        return box[0]
+    }
+
+    fun clickNamed(name: String): String {
+        val w = webView ?: return "no-webview"
+        val safe = org.json.JSONObject.quote(name)
+        val js = PageReader.CLICK_BY_NAME_JS_TEMPLATE.format(safe)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val box = arrayOf("pending")
+        mainHandler.post {
+            try {
+                w.evaluateJavascript(js) { result ->
+                    box[0] = result?.trim('"') ?: "null"
+                    latch.countDown()
+                }
+            } catch (e: Exception) {
+                box[0] = "error"
+                latch.countDown()
+            }
+        }
+        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        return box[0]
     }
 }
