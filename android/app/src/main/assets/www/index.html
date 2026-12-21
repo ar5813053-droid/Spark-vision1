@@ -434,6 +434,20 @@ body.vr-box #gl, body.vr-box #fx, body.vr-box #hands, body.vr-box #cam, body.vr-
   width:100% !important;height:100% !important;object-fit:fill
 }
 
+
+body.vr-box #world, body.vr-box #world > div{
+  clip-path: none !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+}
+body.vr-box #cam{
+  opacity: 0 !important; /* painted manually per-eye on FX; hide full-bleed DOM video */
+}
+body.vr-box #fx{ z-index: 1; } /* under CSS3D world so panels stay on top */
+body.vr-box #world{ z-index: 2; }
+body.vr-box #gl{ z-index: 3; }
+body.vr-box #hands{ z-index: 5; }
+
 body.vr-box{background:#000;overflow:hidden}
 body.vr-box #hud, body.vr-box #dock, body.vr-box #flatBar{display:none !important}
 #vrCalib{position:fixed;inset:0;z-index:90;pointer-events:none;display:none}
@@ -638,7 +652,8 @@ function flatFwd(){ const f = fwd(); f.y *= 0.5; return f.normalize(); }
 const VR = {
   enabled: false,
   ipdMm: 63,
-  distortion: 0.22,
+  distortion: 0,
+  debugGrid: false,
   scale: 1.0,
   alignX: 0,
   alignY: 0,
@@ -654,7 +669,8 @@ try {
     const o = JSON.parse(raw);
     if (o && typeof o === 'object'){
       if (o.ipdMm != null) VR.ipdMm = +o.ipdMm;
-      if (o.distortion != null) VR.distortion = +o.distortion;
+      if (o.distortion != null) VR.distortion = Math.min(0.35, +o.distortion);
+      /* 12.4.22: prefer clear stereo; heavy vignette caused two black circles */
       if (o.scale != null) VR.scale = +o.scale;
       if (o.alignX != null) VR.alignX = +o.alignX;
       if (o.alignY != null) VR.alignY = +o.alignY;
@@ -697,7 +713,7 @@ function openVrSettings(){
     '<div style="opacity:.7;margin:6px 0 10px">Calibrate before inserting the phone</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
     btn('vrToggle', VR.enabled ? 'VR: ON' : 'VR: OFF') +
-    btn('vrGrid', 'Calib grid') +
+    btn('vrGrid', 'Calib grid') + btn('vrDebugGrid', 'Stereo test') +
     btn('vrIpdDown', 'IPD −') + btn('vrIpdUp', 'IPD +') +
     btn('vrDistDown', 'Distort −') + btn('vrDistUp', 'Distort +') +
     btn('vrScaleDown', 'Scale −') + btn('vrScaleUp', 'Scale +') +
@@ -717,6 +733,9 @@ function openVrSettings(){
 function setVrBoxMode(on){
   VR.enabled = !!on;
   document.body.classList.toggle('vr-box', VR.enabled);
+  if (VR.enabled && VR.distortion > 0.15){ VR.distortion = 0; }
+  /* clear any residual full-screen black on FX */
+  try { if (fx) fx.clearRect(0,0,W,H); } catch {}
   /* Phase 12.4.21: native Activity orientation (WebView orientation.lock is unreliable) */
   try {
     const nb = nativeBridge();
@@ -795,54 +814,106 @@ function renderStereo(now){
   ensureStereo();
   VR.stereo.eyeSep = vrIpdWorld();
   camera.updateMatrixWorld();
-  /* Always horizontal side-by-side: if still portrait, swap logical axes so eyes are left/right on long edge after user rotates */
-  const landscape = W >= H;
-  const viewW = landscape ? W : H;
-  const viewH = landscape ? H : W;
+  const viewW = W;
+  const viewH = H;
+  const half = Math.max(1, Math.floor(viewW / 2));
   VR.stereo.aspect = 0.5;
   VR.stereo.update(camera);
-  const half = Math.floor(viewW / 2);
+
+  /* --- Passthrough: same monocular feed in BOTH eye halves (not true stereo camera) --- */
+  try {
+    if (cam && cam.videoWidth && world === 'room'){
+      const vw = cam.videoWidth, vh = cam.videoHeight;
+      /* paint via a temp approach on FX underlay - clear fx first for this frame section */
+      if (fx && fxc){
+        fx.clearRect(0, 0, W, H);
+        for (let eye = 0; eye < 2; eye++){
+          const x0 = eye * half;
+          const s = Math.max(half / vw, viewH / vh);
+          const dw = vw * s, dh = vh * s;
+          const dx = x0 + (half - dw) / 2;
+          const dy = (viewH - dh) / 2;
+          fx.drawImage(cam, dx, dy, dw, dh);
+        }
+      }
+    }
+  } catch (e) { console.warn('VR cam', e); }
+
+  /* --- Diagnostic grid (optional): full rectangles both eyes --- */
+  if (VR.debugGrid && fx){
+    try {
+      fx.fillStyle = 'rgba(0,40,60,.35)';
+      fx.fillRect(0, 0, half, viewH);
+      fx.fillStyle = 'rgba(0,60,40,.35)';
+      fx.fillRect(half, 0, half, viewH);
+      fx.strokeStyle = 'rgba(0,255,255,.8)';
+      fx.lineWidth = 2;
+      for (let eye = 0; eye < 2; eye++){
+        const x0 = eye * half;
+        fx.strokeRect(x0 + 8, 8, half - 16, viewH - 16);
+        fx.beginPath();
+        fx.moveTo(x0 + half / 2, 8);
+        fx.lineTo(x0 + half / 2, viewH - 8);
+        fx.moveTo(x0 + 8, viewH / 2);
+        fx.lineTo(x0 + half - 8, viewH / 2);
+        fx.stroke();
+        fx.fillStyle = '#5ee0ff';
+        fx.font = 'bold 28px sans-serif';
+        fx.fillText(eye ? 'R' : 'L', x0 + half / 2 - 10, 40);
+      }
+    } catch {}
+  }
+
+  /* --- WebGL stereo (shared glScene, two eye cameras) --- */
   const ax = Math.round(VR.alignX * half * 0.01);
   const ay = Math.round(VR.alignY * viewH * 0.01);
+  gl.setClearColor(0x000000, 0); /* transparent so passthrough shows through */
   gl.setScissorTest(true);
-  /* Left eye — left half of the landscape framebuffer */
   gl.setViewport(Math.max(0, ax), Math.max(0, ay), half, viewH);
   gl.setScissor(0, 0, half, viewH);
   gl.render(glScene, VR.stereo.cameraL);
-  /* Right eye */
-  gl.setViewport(half + ax, Math.max(0, ay), half, viewH);
+  gl.setViewport(half + Math.max(0, ax), Math.max(0, ay), half, viewH);
   gl.setScissor(half, 0, half, viewH);
   gl.render(glScene, VR.stereo.cameraR);
   gl.setScissorTest(false);
-  /* CSS3D: cyclopean view scaled for lens FOV — shared panels, no DOM clone */
-  const sc = VR.scale || 1;
+  gl.setViewport(0, 0, W, H);
+
+  /* --- CSS3D panels: full-frame shared view (visible in both optical paths of the headset) --- */
   try {
-    const world = document.getElementById('world');
-    if (world){
-      world.style.transformOrigin = '50% 50%';
-      world.style.transform = sc !== 1 ? ('scale(' + sc + ')') : '';
+    const worldEl = document.getElementById('world');
+    if (worldEl){
+      worldEl.style.transformOrigin = '50% 50%';
+      worldEl.style.transform = (VR.scale && VR.scale !== 1) ? ('scale(' + VR.scale + ')') : '';
+      worldEl.style.opacity = '1';
+      worldEl.style.visibility = 'visible';
     }
   } catch {}
-  if (!flatO) css.render(scene, camera);
-  /* Lightweight barrel vignette approximation on FX canvas (not full mesh warp) */
-  if (VR.distortion > 0.01 && fxc && fx){
+  if (!flatO){
+    css.setSize(W, H);
+    css.render(scene, camera);
+  }
+
+  /* Distortion vignette ONLY if user explicitly raises strength — never default black circles */
+  if (VR.distortion > 0.05 && fx){
     try {
-      const k = VR.distortion;
-      fx.save();
-      fx.globalCompositeOperation = 'source-over';
-      /* soft edge darkening per eye to aid lens sweet-spot */
-      const grdL = fx.createRadialGradient(W * 0.25, H * 0.5, H * 0.1, W * 0.25, H * 0.5, H * (0.55 - k * 0.2));
-      grdL.addColorStop(0, 'rgba(0,0,0,0)');
-      grdL.addColorStop(1, 'rgba(0,0,0,' + (0.15 + k * 0.35) + ')');
-      fx.fillStyle = grdL; fx.fillRect(0, 0, W * 0.5, H);
-      const grdR = fx.createRadialGradient(W * 0.75, H * 0.5, H * 0.1, W * 0.75, H * 0.5, H * (0.55 - k * 0.2));
-      grdR.addColorStop(0, 'rgba(0,0,0,0)');
-      grdR.addColorStop(1, 'rgba(0,0,0,' + (0.15 + k * 0.35) + ')');
-      fx.fillStyle = grdR; fx.fillRect(W * 0.5, 0, W * 0.5, H);
-      fx.restore();
+      const k = Math.min(0.45, VR.distortion);
+      /* soft edge only near corners of each half, leave center clear for UI */
+      const rInner = Math.min(half, viewH) * 0.42;
+      const rOuter = Math.min(half, viewH) * (0.72 + k * 0.15);
+      for (let eye = 0; eye < 2; eye++){
+        const cx = eye * half + half / 2;
+        const cy = viewH / 2;
+        const grd = fx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+        grd.addColorStop(0, 'rgba(0,0,0,0)');
+        grd.addColorStop(0.7, 'rgba(0,0,0,0)');
+        grd.addColorStop(1, 'rgba(0,0,0,' + (0.25 + k * 0.4).toFixed(2) + ')');
+        fx.fillStyle = grd;
+        fx.fillRect(eye * half, 0, half, viewH);
+      }
     } catch {}
   }
 }
+
 
 
 
@@ -3103,6 +3174,7 @@ const acts = {
   vrDepthUp: () => { VR.depthScale = Math.min(1.5, +(VR.depthScale + 0.05).toFixed(2)); vrSave(); ensureStereo(); toast('Depth ' + VR.depthScale); },
   vrDepthDown: () => { VR.depthScale = Math.max(0.6, +(VR.depthScale - 0.05).toFixed(2)); vrSave(); ensureStereo(); toast('Depth ' + VR.depthScale); },
   vrGrid: () => { VR.showGrid = !VR.showGrid; updateVrCalibGrid(); toast(VR.showGrid ? 'Calibration grid ON' : 'Grid OFF'); },
+  vrDebugGrid: () => { VR.debugGrid = !VR.debugGrid; toast(VR.debugGrid ? 'Stereo test grid ON' : 'Test grid OFF'); },
   vrReset: () => { vrResetCalib(); },
   agentStop: () => {
     try {
