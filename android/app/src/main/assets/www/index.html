@@ -759,29 +759,41 @@ function syncVrCssClones(){
     }
     const hidden = !!(o.element.hidden || o.userData._wsHidden);
     c.visible = !hidden && o.visible !== false;
-    if (c.visible){
-      c.position.copy(o.position);
-      c.quaternion.copy(o.quaternion);
-      c.scale.copy(o.scale);
-      try { c.element.style.width = o.element.style.width; } catch {}
-      /* Copy live browser canvases — cloneNode leaves canvas blank (black panels) */
-      try {
-        const srcCvs = o.element.querySelectorAll('canvas');
-        const dstCvs = c.element.querySelectorAll('canvas');
-        for (let ci = 0; ci < srcCvs.length && ci < dstCvs.length; ci++){
-          const s = srcCvs[ci], d = dstCvs[ci];
-          if (s.width && s.height){
-            if (d.width !== s.width) d.width = s.width;
-            if (d.height !== s.height) d.height = s.height;
-            const ctx = d.getContext('2d');
-            if (ctx) ctx.drawImage(s, 0, 0);
-            d.style.display = s.style.display || '';
+    if (!c.visible) continue;
+    c.position.copy(o.position);
+    c.quaternion.copy(o.quaternion);
+    c.scale.copy(o.scale);
+    try {
+      c.element.style.width = o.element.style.width;
+      c.element.style.height = o.element.style.height || '';
+      c.element.style.opacity = '1';
+      c.element.style.visibility = 'visible';
+    } catch {}
+    /* Live content: force slotLive visible on source and blit pixels to clone canvases */
+    try {
+      o.element.querySelectorAll('canvas.slotLive').forEach(s => {
+        if (s.style.display === 'none') s.style.display = 'block';
+      });
+      const srcCvs = o.element.querySelectorAll('canvas');
+      const dstCvs = c.element.querySelectorAll('canvas');
+      for (let ci = 0; ci < srcCvs.length && ci < dstCvs.length; ci++){
+        const s = srcCvs[ci], d = dstCvs[ci];
+        if (!s.width || !s.height) continue;
+        if (d.width !== s.width) d.width = s.width;
+        if (d.height !== s.height) d.height = s.height;
+        try {
+          const ctx = d.getContext('2d', { alpha: false });
+          if (ctx){
+            ctx.drawImage(s, 0, 0);
+            d.style.display = 'block';
+            d.style.opacity = '1';
           }
-        }
-      } catch {}
-    }
+        } catch {}
+      }
+    } catch {}
   }
 }
+
 /** Eye viewport geometry — matches dual-lens reference (large equal views + black margins). */
 function vrEyeRects(){
   const gap = Math.max(8, Math.round(W * 0.018));
@@ -904,7 +916,7 @@ function openVrSettings(){
   host.innerHTML = '<b style="font-size:15px">VR Box Settings</b>' +
     '<div style="opacity:.7;margin:6px 0 10px">Calibrate before inserting the phone</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
-    btn('vrToggle', VR.enabled ? 'VR: ON' : 'VR: OFF') + btn('vrWizard', 'VR Calib') +
+    btn('vrToggle', VR.enabled ? 'VR Box: ON' : 'VR Box: OFF') + btn('vrWizard', 'VR Settings') +
     btn('vrGrid', 'Calib grid') + btn('vrDebugGrid', 'Stereo test') +
     btn('vrIpdDown', 'IPD −') + btn('vrIpdUp', 'IPD +') +
     btn('vrDistDown', 'Distort −') + btn('vrDistUp', 'Distort +') +
@@ -1085,6 +1097,12 @@ function renderStereo(now){
 
   /* 3) CSS3D shared panels — identical mono both eyes (clones + live canvas blit) */
   try {
+    /* Ensure native frames painted onto slotLive before clone blit */
+    try {
+      if (typeof paintSlotFrame === 'function'){
+        ['monC','monL','monR'].forEach(s => { try { paintSlotFrame(s); } catch {} });
+      }
+    } catch {}
     syncVrCssClones();
     setCssStereoLayout(true);
     if (!flatO){
@@ -3371,6 +3389,7 @@ const acts = {
   vrToggle: () => { setVrBoxMode(!VR.enabled); try { renderAppBar(); } catch {} },
   vrWizard: () => { const w = document.getElementById('vrWizard'); if (!w) return; VR.calibOpen = true; w.hidden = false; w.style.display = 'flex'; try { document.getElementById('vrHandStat').textContent = 'Hand tracking: ' + (VR.handStatus || (hl ? 'ready' : 'loading')); } catch {} },
   vrWizardClose: () => { const w = document.getElementById('vrWizard'); if (w){ w.hidden = true; w.style.display = 'none'; } VR.calibOpen = false; vrSave(); },
+  vrHandDiag: () => { const el = document.getElementById('vrHandDiag'); if (!el) return; el.hidden = !el.hidden; toast(el.hidden ? 'Hand diag OFF' : 'Hand diag ON'); },
   vrK2Up: () => { VR.k2 = Math.min(0.25, +(VR.k2 + 0.01).toFixed(3)); vrSave(); toast('K2 ' + VR.k2); },
   vrK2Down: () => { VR.k2 = Math.max(0, +(VR.k2 - 0.01).toFixed(3)); vrSave(); toast('K2 ' + VR.k2); },
   vrCamUp: () => { VR.camScale = Math.min(1.6, +(VR.camScale + 0.05).toFixed(2)); vrSave(); toast('Camera ' + VR.camScale); },
@@ -3607,6 +3626,22 @@ let hl = null, res = null, lastT = -1, frames = 0, fps = 0, fpsT = performance.n
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const PALM = [0, 1, 5, 9, 13, 17];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+function updateHandDiag(){
+  const el = document.getElementById('vrHandDiag');
+  if (!el || el.hidden) return;
+  const n = (res && res.landmarks && res.landmarks.length) || 0;
+  el.textContent = [
+    'cam: ' + (cam && cam.videoWidth ? (cam.videoWidth + 'x' + cam.videoHeight) : 'off'),
+    'model: ' + (VR.handStatus || (hl ? 'ready' : 'none')),
+    'hands: ' + n,
+    'inferHz: ' + (PERF && PERF.handCount ? Math.round((PERF.handCount / Math.max(1, (performance.now() - (PERF._handT0 || performance.now()))) * 1000)) : '-'),
+    'pinch: ' + (pinching ? 'yes' : 'no'),
+    'cur: ' + Math.round(cur.x) + ',' + Math.round(cur.y),
+    'VR: ' + (VR.enabled ? 'on' : 'off')
+  ].join('\n');
+}
+
 function toScr(p){
   const vw = cam.videoWidth || W, vh = cam.videoHeight || H;
   if (typeof VR !== 'undefined' && VR.enabled){
@@ -3647,8 +3682,14 @@ async function loadHands(st){
     INF.delegate = 'GPU'; VR.handStatus = 'GPU';
   } catch {
     st('GPU delegate unavailable, using CPU…');
-    hl = await HandLandmarker.createFromOptions(files, opts('CPU'));
-    INF.delegate = 'CPU'; VR.handStatus = 'CPU';
+    try {
+      hl = await HandLandmarker.createFromOptions(files, opts('CPU'));
+      INF.delegate = 'CPU'; VR.handStatus = 'CPU';
+    } catch (e2) {
+      VR.handStatus = 'failed: ' + (e2 && e2.message ? e2.message : e2);
+      console.warn('HandLandmarker failed', e2);
+      try { toast('Hand tracking unavailable: ' + VR.handStatus); } catch {}
+    }
   }
 }
 let handsPaused = false;
