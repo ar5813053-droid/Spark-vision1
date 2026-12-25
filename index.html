@@ -427,36 +427,30 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 .sparkBtn.stopAgent{color:#ff8a8a}
 
 
-/* Phase 12.4.20 Dual-lens VR Box */
-
-body.vr-box #world{width:100% !important;height:100% !important;left:0;top:0}
-body.vr-box #gl, body.vr-box #fx, body.vr-box #hands, body.vr-box #cam, body.vr-box #env{
-  width:100% !important;height:100% !important;object-fit:fill
+/* Phase 12.4.23.1 — visible dual-lens (Playa-style) */
+body.vr-box{background:#000!important;overflow:hidden!important}
+body.vr-box #cam{
+  /* FULL passthrough under everything — proven WebView-safe */
+  opacity:1 !important;
+  z-index:0 !important;
+  object-fit:cover !important;
+  width:100% !important;height:100% !important;
+  transform:none !important;
 }
-
-
+body.vr-box #env{opacity:0 !important}
+body.vr-box #fx{ z-index:1 !important; } /* gap + optional overlays */
+body.vr-box #gl{ z-index:2 !important; background:transparent !important; }
+body.vr-box #world{ z-index:3 !important; width:100% !important;height:100% !important;left:0;top:0; }
+body.vr-box #worldR{ position:fixed!important; overflow:hidden!important; pointer-events:none!important; z-index:3 !important; }
+body.vr-box #hands{ z-index:8 !important; }
+/* Mask sits ABOVE cam/gl but BELOW hands; holes show cam+panels */
+body.vr-box #vrEyeMask{
+  display:block;position:fixed;inset:0;z-index:7;pointer-events:none;
+}
 body.vr-box #world, body.vr-box #world > div{
   clip-path: none !important;
-  border-radius: 0 !important;
   overflow: visible !important;
 }
-body.vr-box #cam{
-  opacity: 0 !important; /* painted manually per-eye on FX; hide full-bleed DOM video */
-}
-body.vr-box #fx{ z-index: 1; } /* under CSS3D world so panels stay on top */
-body.vr-box #world{ z-index: 2; }
-body.vr-box #gl{ z-index: 3; }
-body.vr-box #hands{ z-index: 5; }
-
-
-/* Phase 12.4.22 SBS layout matching dual-lens reference */
-body.vr-box{background:#000!important;overflow:hidden!important}
-body.vr-box #vrEyeMask{
-  display:block;position:fixed;inset:0;z-index:6;pointer-events:none;
-  background:#000;
-  /* two transparent rounded holes carved via radial/box — use SVG mask */
-}
-body.vr-box #worldR{position:fixed!important;overflow:hidden!important;pointer-events:none!important;z-index:2}
 
 body.vr-box #hud, body.vr-box #dock, body.vr-box #flatBar{display:none !important}
 #vrCalib{position:fixed;inset:0;z-index:90;pointer-events:none;display:none}
@@ -798,18 +792,15 @@ function syncVrCssClones(){
 
 /** Eye viewport geometry — matches dual-lens reference (large equal views + black margins). */
 function vrEyeRects(){
-  /* Large lens ports filling each half — black only outside (matches reference scale) */
-  const gap = Math.max(4, Math.round(W * 0.01));
-  const margin = Math.max(4, Math.round(Math.min(W, H) * 0.012));
+  /* Two large equal lenses — nearly full half each (reference Playa scale) */
+  const gap = Math.max(6, Math.round(W * 0.012));
+  const margin = Math.max(8, Math.round(Math.min(W, H) * 0.02));
   const halfW = Math.floor((W - gap) / 2);
-  const eyeW = Math.max(1, halfW - margin * 2);
-  const eyeH = Math.max(1, H - margin * 2);
-  const y = margin;
-  const xL = margin;
-  const xR = halfW + gap + margin;
+  const eyeW = Math.max(64, halfW - margin * 2);
+  const eyeH = Math.max(64, H - margin * 2);
   return {
-    L: { x: xL, y: y, w: eyeW, h: eyeH },
-    R: { x: xR, y: y, w: eyeW, h: eyeH },
+    L: { x: margin, y: margin, w: eyeW, h: eyeH },
+    R: { x: halfW + gap + margin, y: margin, w: eyeW, h: eyeH },
     gap, marginX: margin, marginY: margin
   };
 }
@@ -829,7 +820,10 @@ function setCssStereoLayout(on){
       el.style.height = rect.h + 'px';
       el.style.overflow = 'hidden';
       el.style.zIndex = '2';
-      el.style.borderRadius = Math.round(Math.min(rect.w, rect.h) * 0.42) + 'px'; /* large rounded lens */
+      el.style.borderRadius = Math.round(Math.min(rect.w, rect.h) * 0.42) + 'px';
+      el.style.background = 'transparent';
+      el.style.visibility = 'visible';
+      el.style.opacity = '1';
       el.style.display = '';
     };
     apply(left, r.L);
@@ -951,11 +945,18 @@ function setVrBoxMode(on){
   document.body.classList.toggle('vr-box', VR.enabled);
   /* Passthrough needs room mode */
   try { if (VR.enabled && world !== 'room' && typeof setWorld === 'function') setWorld('room'); } catch {}
-  if (VR.enabled && VR.distortion > 0.15){ VR.distortion = 0; }
   try { setCssStereoLayout(VR.enabled); } catch (e) { console.warn(e); }
   /* clear any residual full-screen black on FX */
   try { if (fx) fx.clearRect(0,0,W,H); } catch {}
-  try { if (VR.enabled && cam){ cam.play && cam.play().catch(()=>{}); if (cam.style) cam.style.opacity = '0'; } } catch {}
+  try {
+    if (VR.enabled && cam){
+      cam.play && cam.play().catch(()=>{});
+      cam.style.opacity = '1';
+      cam.style.visibility = 'visible';
+      cam.style.objectFit = 'cover';
+    }
+  } catch {}
+  try { if (VR.enabled){ setTimeout(() => { try { resize(); } catch {} }, 250); setTimeout(() => { try { resize(); cam && cam.play && cam.play().catch(()=>{}); } catch {} }, 700); } } catch {}
   /* Phase 12.4.21: native Activity orientation (WebView orientation.lock is unreliable) */
   try {
     const nb = nativeBridge();
@@ -1034,7 +1035,7 @@ function vrMapPointer(x, y){
   return { x: mx, y: my, eye };
 }
 function renderStereo(now){
-  /* Phase 12.4.23: restore full passthrough — 2D cam blit is authoritative (VideoTexture often fails in WebView) */
+  /* 12.4.23.1: #cam is full-bleed visible under mask holes. CSS3D both eyes. No black-out of feed. */
   const r = vrEyeRects();
   const eyeW = r.L.w, eyeH = r.L.h;
 
@@ -1043,103 +1044,58 @@ function renderStereo(now){
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 
-  /* 1) Black only outside lens rects */
+  /* Ensure video playing — MediaPipe already uses same element */
   try {
-    if (fx){
-      fx.fillStyle = '#000';
-      fx.fillRect(0, 0, W, H);
+    if (cam){
+      if (cam.paused) cam.play().catch(()=>{});
+      cam.style.opacity = '1';
+      cam.style.objectFit = 'cover';
     }
   } catch {}
 
-  /* 2) FULL camera passthrough into BOTH eye rects (cover, same monocular feed) */
+  /* FX: clear transparent — do NOT paint solid black over the camera */
   try {
-    if (fx && cam && cam.readyState >= 2 && cam.videoWidth > 0){
-      const vw = cam.videoWidth, vh = cam.videoHeight;
-      const scale = (VR.camScale || 1);
-      for (const eye of [r.L, r.R]){
-        fx.save();
-        /* rounded clip = lens shape; does NOT shrink the feed to a tiny circle */
-        const rr = Math.min(eye.w, eye.h) * 0.42;
-        fx.beginPath();
-        if (typeof fx.roundRect === 'function') fx.roundRect(eye.x, eye.y, eye.w, eye.h, rr);
-        else fx.rect(eye.x, eye.y, eye.w, eye.h);
-        fx.clip();
-        /* cover fill inside eye */
-        const s = Math.max(eye.w / vw, eye.h / vh) * scale;
-        const dw = vw * s, dh = vh * s;
-        const dx = eye.x + (eye.w - dw) / 2 + (VR.alignX || 0) * eye.w * 0.01;
-        const dy = eye.y + (eye.h - dh) / 2 + (VR.alignY || 0) * eye.h * 0.01;
-        fx.drawImage(cam, dx, dy, dw, dh);
-        fx.restore();
-      }
-    } else if (fx){
-      /* Diagnostic: visible failure, not silent black */
-      fx.fillStyle = '#1a2030';
-      for (const eye of [r.L, r.R]){
-        fx.fillRect(eye.x, eye.y, eye.w, eye.h);
-        fx.fillStyle = '#5ee0ff';
-        fx.font = '16px sans-serif';
-        fx.fillText(cam && cam.videoWidth ? 'cam wait…' : 'camera off', eye.x + 12, eye.y + 28);
-        fx.fillStyle = '#1a2030';
-      }
+    if (fx){
+      fx.save();
+      fx.setTransform(1,0,0,1,0,0);
+      fx.clearRect(0, 0, fxc.width, fxc.height);
+      fx.restore();
     }
-  } catch (e) { console.warn('VR passthrough', e); }
+  } catch {}
 
-  /* 3) WebGL virtual content on top (transparent clear so cam shows through) */
+  /* Lens mask: black outside two large rounded holes (camera+UI show through holes) */
   try {
-    ensureVrOptics();
-    const rs = Math.max(0.6, Math.min(1.15, VR.renderScale || 1));
-    const stereoOff = (VR.stereoDepth || 0) * 0.5 * vrIpdWorld();
-    const savedPos = camera.position.clone();
-
-    if (VR.rt && VR.distMat && (VR.distortion || 0) > 0.02){
-      /* Optional: warp GL-only layer; camera already on FX underneath */
-      const tw = Math.max(64, Math.min(1024, Math.round(eyeW * rs)));
-      const th = Math.max(64, Math.min(1024, Math.round(eyeH * rs)));
-      if (VR.rt.width !== tw || VR.rt.height !== th) VR.rt.setSize(tw, th);
-      for (let ei = 0; ei < 2; ei++){
-        const eye = ei === 0 ? r.L : r.R;
-        if (stereoOff){
-          camera.position.copy(savedPos);
-          const right = new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
-          camera.position.addScaledVector(right, ei === 0 ? -stereoOff : stereoOff);
-          camera.updateMatrixWorld();
-        }
-        gl.setRenderTarget(VR.rt);
-        gl.setClearColor(0x000000, 0);
-        gl.clear();
-        gl.setViewport(0, 0, tw, th);
-        gl.render(glScene, camera);
-        gl.setRenderTarget(null);
-        VR.distMat.uniforms.tDiffuse.value = VR.rt.texture;
-        VR.distMat.uniforms.k1.value = Math.min(0.45, VR.distortion || 0);
-        VR.distMat.uniforms.k2.value = VR.k2 || 0;
-        VR.distMat.uniforms.center.value.set(VR.lensCx || 0.5, VR.lensCy || 0.5);
-        VR.distMat.uniforms.scale.value = VR.scale || 1;
-        gl.setScissorTest(true);
-        const gy = H - eye.y - eye.h;
-        gl.setViewport(eye.x, gy, eye.w, eye.h);
-        gl.setScissor(eye.x, gy, eye.w, eye.h);
-        gl.render(VR.distScene, VR.quadCam);
-        gl.setScissorTest(false);
-      }
-      camera.position.copy(savedPos);
-      camera.updateMatrixWorld();
-    } else {
-      gl.setClearColor(0x000000, 0);
-      gl.setScissorTest(true);
-      for (const eye of [r.L, r.R]){
-        const gy = H - eye.y - eye.h;
-        gl.setViewport(eye.x, gy, eye.w, eye.h);
-        gl.setScissor(eye.x, gy, eye.w, eye.h);
-        gl.render(glScene, camera);
-      }
-      gl.setScissorTest(false);
+    const mask = document.getElementById('vrEyeMask');
+    if (mask){
+      mask.hidden = false;
+      const rr = Math.round(Math.min(r.L.w, r.L.h) * 0.42);
+      mask.innerHTML = '<svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">'
+        + '<defs><mask id="vrHoles">'
+        + '<rect width="100%" height="100%" fill="white"/>'
+        + '<rect x="'+r.L.x+'" y="'+r.L.y+'" width="'+r.L.w+'" height="'+r.L.h+'" rx="'+rr+'" ry="'+rr+'" fill="black"/>'
+        + '<rect x="'+r.R.x+'" y="'+r.R.y+'" width="'+r.R.w+'" height="'+r.R.h+'" rx="'+rr+'" ry="'+rr+'" fill="black"/>'
+        + '</mask></defs>'
+        + '<rect width="100%" height="100%" fill="#000" mask="url(#vrHoles)"/>'
+        + '</svg>';
     }
+  } catch {}
+
+  /* WebGL transparent both eye scissors */
+  try {
+    gl.setClearColor(0x000000, 0);
+    gl.setScissorTest(true);
+    for (const eye of [r.L, r.R]){
+      const gy = H - eye.y - eye.h;
+      gl.setViewport(eye.x, gy, eye.w, eye.h);
+      gl.setScissor(eye.x, gy, eye.w, eye.h);
+      gl.clear();
+      gl.render(glScene, camera);
+    }
+    gl.setScissorTest(false);
     gl.setViewport(0, 0, W, H);
   } catch (e) { console.warn('VR gl', e); }
 
-  /* 4) CSS3D workspace panels — both eyes, live canvas blit */
+  /* CSS3D: same workspace both eyes + live browser blit */
   try {
     try {
       if (typeof paintSlotFrame === 'function'){
@@ -1158,16 +1114,17 @@ function renderStereo(now){
     }
   } catch (e) { console.warn('CSS mirror', e); }
 
+  /* Optional calibration grid on FX (above cam, under mask holes) */
   if ((VR.debugGrid || VR.showGrid) && fx){
     try {
-      fx.strokeStyle = 'rgba(0,255,255,.4)';
+      fx.strokeStyle = 'rgba(0,255,255,.45)';
       fx.lineWidth = 1.5;
       for (const eye of [r.L, r.R]){
         const cx = eye.x + eye.w * 0.5, cy = eye.y + eye.h * 0.5;
         fx.beginPath(); fx.arc(cx, cy, Math.min(eye.w, eye.h) * 0.45, 0, Math.PI * 2); fx.stroke();
         fx.beginPath();
-        fx.moveTo(cx - 16, cy); fx.lineTo(cx + 16, cy);
-        fx.moveTo(cx, cy - 16); fx.lineTo(cx, cy + 16);
+        fx.moveTo(cx - 18, cy); fx.lineTo(cx + 18, cy);
+        fx.moveTo(cx, cy - 18); fx.lineTo(cx, cy + 18);
         fx.stroke();
       }
     } catch {}
@@ -1176,6 +1133,7 @@ function renderStereo(now){
   camera.aspect = savedAspect;
   camera.updateProjectionMatrix();
 }
+
 
 
 
